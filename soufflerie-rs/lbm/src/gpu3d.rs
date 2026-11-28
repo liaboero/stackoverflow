@@ -4153,6 +4153,16 @@ fn wall_links(body: &Body3D, p: [usize; 3], solid_at: &dyn Fn(i64, i64, i64) -> 
         // Maillage : intersection exacte du lien avec les triangles, y
         // compris entre deux mailles fluides (paroi plus mince qu'une maille).
         let hit = body.mesh.as_ref().and_then(|m| m.segment_hit_normal(pf, d));
+        // Plancher fixe (z = −½) : le lien qui le traverse, normale +z.
+        let hit = if body.plancher_fixe && d[2] < 0.0 && pf[2] + 0.5 <= -d[2] {
+            let t = (pf[2] + 0.5) / -d[2];
+            match hit {
+                Some((tm, nm)) if tm <= t => Some((tm, nm)),
+                _ => Some((t, [0.0, 0.0, 1.0])),
+            }
+        } else {
+            hit
+        };
         let solid = solid_at(p[0] as i64 - cx as i64, p[1] as i64 - cy as i64, p[2] as i64 - cz as i64);
         beside_solid |= solid;
         let q = match (hit, solid) {
@@ -4333,6 +4343,26 @@ fn dense_setup(body: &Body3D, nested: bool) -> CellSetup {
                         if !beside {
                             thin.push(c as u32);
                         }
+                    }
+                }
+            }
+        }
+        // Plancher fixe : rang z = 0 hors de la boîte de la maquette (entrée
+        // et sortie exclues, comme pour la maquette).
+        if body.plancher_fixe && body.ground && !nested {
+            for y in 0..ny {
+                for x in 1..nx - 1 {
+                    let c = idx(x, y, 0);
+                    if wall[c] != 0 {
+                        continue;
+                    }
+                    if let Some((row, nrow, cmin, _)) = wall_links(body, [x, y, 0], &solid_at) {
+                        wall_cells.push(c as u32);
+                        wall_pos.push([x as f64, y as f64, 0.0]);
+                        wall[c] = wall_cells.len() as u32;
+                        qs.extend_from_slice(&row);
+                        qn.extend_from_slice(&nrow);
+                        edge_cos.push(cmin);
                     }
                 }
             }

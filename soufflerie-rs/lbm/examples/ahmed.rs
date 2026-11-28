@@ -17,7 +17,8 @@
 //!
 //! `cargo run --release --example ahmed -- --phi 25 --l 64` (léger) ;
 //! options : --marge (veine, 0,5), --t (durée, t* = L/U), --moy (fenêtre de
-//! moyenne), --re (2,78e6), --pieds 0|1, --memoire (Go, plafond), --sortie.
+//! moyenne), --re (2,78e6), --pieds 0|1, --plancher 0|1 (plancher fixe sous
+//! loi de paroi), --memoire (Go, plafond), --sortie.
 use std::collections::HashMap;
 use std::io::Write;
 use std::time::Instant;
@@ -136,6 +137,12 @@ fn main() {
     // Paroi volumique par surfels (SOUFFLERIE_SURFELS=1) au lieu du rebond de Bouzidi.
     let mut body = body;
     body.surfels = std::env::var("SOUFFLERIE_SURFELS").is_ok_and(|v| v == "1");
+    // Plancher fixe sous loi de paroi (--plancher 1), comme la planche de sol
+    // de l'essai, au lieu du sol glissant (tapis idéal).
+    body.plancher_fixe = a.get("plancher", 0u32) == 1;
+    if body.plancher_fixe {
+        println!("  plancher fixe sous loi de paroi (l'échange de quantité de mouvement le compte)");
+    }
     let mut sim = Gpu3D::with_turbulence(&body, nu, u, true, lbm::gpu3d::Turbulence::rans_from_env()).unwrap_or_else(|e| panic!("GPU : {e}"));
     if essai != 0 {
         sim.set_essai(essai, 0.0);
@@ -466,6 +473,21 @@ fn main() {
             ligne += &format!(" x={:.0}mm:[{}] ν̃/ν {:.0} ;", (xi as f64 - bb.x0) * h, us.join(" "), nut[xi + d[0] * (yi + d[1] * 0)] as f64 / nu);
         }
         println!("Sol amont, U/U∞ aux rangs 0–3 (x depuis le nez) :{ligne}");
+        // Niveau de pression de la veine loin de la maquette : Cp au plafond
+        // et au bord latéral (y = 0 de la veine, mi-hauteur), le long de x.
+        let mut ligne = String::new();
+        for xm in [-1000.0, -500.0, 0.0, 500.0, 1044.0, 1544.0, 2088.0] {
+            let xi = (bb.x0 + xm / h).round();
+            if xi < 1.0 || xi >= (d[0] - 1) as f64 {
+                continue;
+            }
+            let xi = xi as usize;
+            let cp = |m: Option<[f64; 4]>| m.map_or(f64::NAN, |m| ((m[3] - 1.0) / 3.0 - pinf) / qd);
+            let haut = cp(mean(xi, ymid.round() as usize, d[2] - 1));
+            let cote = cp(mean(xi, 0, (z_caisse + 0.5 * ahmed::HAUTEUR / h).round() as usize));
+            ligne += &format!(" x={xm:.0}:{haut:.3}/{cote:.3}");
+        }
+        println!("Veine, Cp plafond / bord latéral (x depuis le nez) :{ligne}");
         let mut ligne = String::new();
         for xm in [150.0, 450.0, 800.0, 1000.0] {
             let xi = (bb.x0 + xm / h).round() as usize;

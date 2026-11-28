@@ -1,0 +1,21 @@
+Ahmed 25° · L = 96 mailles (h = 10.88 mm) · veine 518×230×127 = 15.1 M mailles ≈ 1.4 Go · blocage 3.3 % · 42992 triangles
+NVIDIA GeForce GTX 1070 (Vulkan) · τ₀ = 0.500010 · liens de paroi 14244
+Arête du toit (réseau) : x = 212.20, z = 30.58 ; culot x = 230.70
+
+== Ahmed 25°, L = 96, Re = 2.780e6, 16 t* (moyenne sur 8 t*, 16 relevés), 507 s
+Surface (caisse seule) : Cx = 0.3523 · C_K avant 0.0188 · C_S lunette 0.1458 · C_B culot 0.1384 · pression ailleurs 0.0034 · frottement 0.0458 · C_R = Cx − C_K − C_S − C_B = 0.0493 (non relevé 0.81 %)
+p∞ (section amont) : Cp = 0.0415 par rapport à ρ = 1 · Cp au point d'arrêt 1.023
+Pieds (surface) : Cx 0.0223, dont 0.0122 au-dessus de la face basse des boîtes (z = -23 mm)
+Échange de quantité de mouvement (caisse et pieds) : Cx = 0.4314
+Boîte ±0.1 L : Cx = 0.3556 (pieds compris), 0.3434 sans le haut des pieds
+Boîte ±0.2 L : Cx = 0.3540 (pieds compris), 0.3418 sans le haut des pieds
+Boîte ±0.3 L : Cx = 0.3593 (pieds compris), 0.3471 sans le haut des pieds
+Boîte extrapolée à volume nul, sans les pieds : Cx = 0.3404
+Profils U (plan de symétrie) : écart moyen |ΔU|/Ub par station (x depuis le culot, mm) ; ± : points en retour mesurés − calculés
+Écart moyen |ΔU|/Ub : tous 0.083 (917 pts) · au-dessus de la lunette 0.064 · sillage 0.118 → target/blocage/profils_25_L96.csv
+Bulle de culot (U < 0 à z = 147 mm, y = 0) jusqu'à x = 201 mm derrière le culot
+Soubassement, U (m/s) à z = 25 mm, y = 0 (x depuis l'avant) : x=-100:28.7 x=50:43.8 x=150:52.0 x=350:46.3 x=550:42.5 x=800:42.9 x=1000:45.0 x=1061:42.8
+Soubassement, Cp / Cp0 / ν̃/ν à z = 25 mm, y = 0 : x=-100:0.50/1.01/46 x=50:-0.23/1.00/175 x=150:-0.67/1.03/525 x=350:-0.36/0.98/511 x=550:-0.19/0.95/474 x=800:-0.25/0.90/422 x=1000:-0.40/0.87/377 x=1061:-0.32/0.84/347
+Sol amont, U/U∞ aux rangs 0–3 (x depuis le nez) : x=-1432mm:[1.00 1.00 1.00 1.00] ν̃/ν 2 ; x=-1095mm:[1.00 0.99 0.99 0.99] ν̃/ν 3 ; x=-736mm:[0.98 0.98 0.98 0.98] ν̃/ν 10 ; x=-366mm:[0.90 0.92 0.91 0.91] ν̃/ν 37 ; x=-149mm:[0.74 0.77 0.75 0.75] ν̃/ν 86 ;
+Veine, Cp plafond / bord latéral (x depuis le nez) : x=-1000:-0.009/-0.012 x=-500:-0.019/-0.016 x=0:-0.046/-0.040 x=500:-0.079/-0.071 x=1044:-0.078/-0.073 x=1544:-0.058/-0.055 x=2088:-0.042/-0.042
+Soubassement, débit / (U∞ · garde · largeur) : x=150:1.142 x=450:0.945 x=800:0.881 x=1000:0.965
