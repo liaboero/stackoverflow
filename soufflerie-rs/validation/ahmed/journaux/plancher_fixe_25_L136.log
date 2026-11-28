@@ -1,0 +1,21 @@
+Ahmed 25° · L = 136 mailles (h = 7.68 mm) · veine 734×326×180 = 43.1 M mailles ≈ 4.0 Go · blocage 3.3 % · 42816 triangles
+  plancher fixe sous loi de paroi (l'échange de quantité de mouvement le compte)
+NVIDIA GeForce GTX 1070 (Vulkan) · τ₀ = 0.500015 · liens de paroi 266769
+Arête du toit (réseau) : x = 300.49, z = 43.53 ; culot x = 326.70
+
+== Ahmed 25°, L = 136, Re = 2.780e6, 16 t* (moyenne sur 8 t*, 16 relevés), 2244 s
+Surface (caisse seule) : Cx = 0.3416 · C_K avant -0.0035 · C_S lunette 0.1524 · C_B culot 0.1402 · pression ailleurs 0.0035 · frottement 0.0490 · C_R = Cx − C_K − C_S − C_B = 0.0525 (non relevé 0.59 %)
+p∞ (section amont) : Cp = 0.0425 par rapport à ρ = 1 · Cp au point d'arrêt 1.025
+Pieds (surface) : Cx 0.0315, dont 0.0159 au-dessus de la face basse des boîtes (z = -23 mm)
+Échange de quantité de mouvement (caisse et pieds) : Cx = 1.7855
+Boîte ±0.1 L : Cx = 0.3883 (pieds compris), 0.3724 sans le haut des pieds
+Boîte ±0.2 L : Cx = 0.3529 (pieds compris), 0.3370 sans le haut des pieds
+Boîte ±0.3 L : Cx = 0.3586 (pieds compris), 0.3427 sans le haut des pieds
+Boîte extrapolée à volume nul, sans les pieds : Cx = 0.3743
+Profils U (plan de symétrie) : écart moyen |ΔU|/Ub par station (x depuis le culot, mm) ; ± : points en retour mesurés − calculés
+Écart moyen |ΔU|/Ub : tous 0.061 (917 pts) · au-dessus de la lunette 0.038 · sillage 0.091 → target/ahmed/profils_25_L136.csv
+Bulle de culot (U < 0 à z = 147 mm, y = 0) jusqu'à x = 184 mm derrière le culot
+Soubassement, U (m/s) à z = 25 mm, y = 0 (x depuis l'avant) : x=-100:27.4 x=50:45.0 x=150:53.3 x=350:47.1 x=550:43.6 x=800:41.4 x=1000:41.4 x=1061:39.8
+Soubassement, Cp / Cp0 / ν̃/ν à z = 25 mm, y = 0 : x=-100:0.47/0.94/347 x=50:-0.30/1.01/164 x=150:-0.72/1.05/332 x=350:-0.38/1.01/400 x=550:-0.23/0.96/447 x=800:-0.31/0.76/481 x=1000:-0.40/0.67/500 x=1061:-0.34/0.65/516
+Sol amont, U/U∞ aux rangs 0–3 (x depuis le nez) : x=-1433mm:[0.98 1.00 1.00 1.00] ν̃/ν 721 ; x=-1095mm:[0.93 0.97 0.99 1.00] ν̃/ν 707 ; x=-735mm:[0.87 0.91 0.95 0.97] ν̃/ν 681 ; x=-366mm:[0.78 0.79 0.85 0.88] ν̃/ν 605 ; x=-144mm:[0.63 0.70 0.70 0.73] ν̃/ν 536 ;
+Soubassement, débit / (U∞ · garde · largeur) : x=150:1.170 x=450:0.934 x=800:0.847 x=1000:0.876

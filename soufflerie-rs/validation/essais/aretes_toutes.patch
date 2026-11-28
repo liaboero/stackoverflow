@@ -1,0 +1,17 @@
+--- a/soufflerie-rs/lbm/src/gpu3d.rs	2026-11-28 17:55:17.341561500 +0100
++++ b/soufflerie-rs/lbm/src/gpu3d.rs	2026-11-28 17:55:17.395125300 +0100
+@@ -4241,7 +4241,13 @@
+     // fuite d'une aile, 163° : l'y rendre adhérent retirait 17 % de
+     // portance) ; les arêtes de plus de 60° sont de toute façon vives pour
+     // le critère par maille.
+-    let cand: Vec<_> = crate::geom3d::feature_edges(&m, deg).into_iter().filter(|e| e.convex && e.angle_deg < 90.0 && traversee(e)).collect();
++    // Essai (SOUFFLERIE_ARETE_TOUTES=1) : toutes les arêtes vives jusqu'à 90°
++    // compris, franchies ou non (montants de lunette, bords du culot).
++    let toutes = std::env::var("SOUFFLERIE_ARETE_TOUTES").is_ok_and(|v| v == "1");
++    let cand: Vec<_> = crate::geom3d::feature_edges(&m, deg)
++        .into_iter()
++        .filter(|e| e.convex && if toutes { e.angle_deg < 90.5 } else { e.angle_deg < 90.0 && traversee(e) })
++        .collect();
+     // Arête vive à l'échelle de la loi : le coude est concentré sur elle.
+     // Les arêtes parallèles à moins de h (`WM_H`) de part et d'autre ne
+     // doivent pas tourner autant qu'elle en tout ; sinon c'est une surface

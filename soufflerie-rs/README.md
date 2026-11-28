@@ -3738,6 +3738,66 @@ Ahmed, L = 136, 16 t* dont 8 de moyenne :
   rebond mobile (`SOUFFLERIE_SOL=mobile`, défaut de `SOUFFLERIE_SOL_PAROI`) :
   mode en damier, soubassement en retour (ci-dessus).
 
+### Culot et avant : le blocage de la veine (novembre 2026)
+
+`ahmed` relève aussi le niveau de pression de la veine loin de la
+maquette : Cp au plafond et au bord latéral (mi-hauteur), le long de x, par
+rapport à p∞ (section amont, comme C_K, C_S, C_B). À la marge habituelle
+(0,4 L, blocage 3,3 %), la veine est à **Cp ≈ −0,08 au droit du culot**,
+−0,05 au nez : la veine fermée (plafond glissant, bords latéraux
+périodiques) accélère l'écoulement extérieur le long de la maquette et
+de son sillage. Le culot, qui baigne dans cette pression, est trop aspirant
+d'autant ; l'avant, rapporté à la même p∞, l'est un peu moins.
+
+Essais sur le culot, Ahmed 25°, L = 64, sol glissant (C_B ; profils
+|ΔU|/Ub) :
+
+| Variante | C_B | Profils | Cp veine au culot |
+| --- | --- | --- | --- |
+| Défaut (marge 0,4 L) | 0,163 | 0,130 | −0,087 |
+| Culot adhérent sans loi (`SOUFFLERIE_SANS_LOI_BOITE`) | 0,152 | 0,126 | |
+| Toutes parois sans loi (`SOUFFLERIE_SANS_LOI=1`) | 0,148 | 0,402 | |
+| Arêtes vives jusqu'à 90°, franchies ou non (montants de lunette, bords du culot ; écarté, `validation/essais/aretes_toutes.patch`) | 0,152 | 0,183 | |
+| k-ε RNG / VLES (`SOUFFLERIE_RANS`) | 0,158 / 0,156 | 0,230 / 0,237 | |
+| Plancher fixe sous loi (`--plancher 1`) | 0,142 | 0,167 | |
+| **Veine deux fois plus large (marge 0,8 L, blocage 0,9 %)** | **0,123** | | −0,017 |
+
+Ni la paroi du culot, ni les arêtes, ni le modèle de turbulence ne
+déplacent C_B de plus de 0,01 ; la largeur de veine le baisse de 0,04.
+Confirmation à L = 96 (16 t*, 8 de moyenne) :
+
+| Marge (blocage) | Cp veine nez / culot | Cx surface | Cx boîte | C_K | C_S | C_B | Profils |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0,4 L (3,3 %) | −0,043 / −0,076 | 0,352 | 0,340 | 0,019 | 0,146 | 0,138 | 0,083 |
+| 0,6 L (1,6 %) | −0,023 / −0,028 | 0,327 | 0,312 | 0,038 | 0,130 | 0,111 | 0,081 |
+| Extrapolé à Cp veine nul | 0 | ≈ 0,31 | ≈ 0,30 | ≈ 0,05 | ≈ 0,12 | ≈ 0,095 | |
+| Mesure | | 0,285 | | 0,016–0,020 | 0,140 | 0,070–0,089 | |
+
+La pente de C_B selon la pression de veine au culot, 0,56, est voisine du
+rapport des surfaces culot / maître-couple (0,67) : c'est bien la pression
+ambiante abaissée qui creuse le culot. Les profils de Lienhart ne bougent
+pas (0,083 / 0,081) : la veine de Lienhart (LSTM, environ 4 % de blocage)
+est elle aussi fermée, mais une traînée de référence se compare à blocage
+faible ou corrigée. À L = 136, sol glissant, en reportant les écarts de
+L = 96 : Cx ≈ 0,295 (mesure 0,285), C_B ≈ 0,10 (0,07–0,09), C_K ≈ 0,02
+(0,016–0,020) ; marge 0,6 à L = 136 demanderait 126 M mailles, hors de la
+carte. **Diagnostic : l'excès du culot (et la part de l'avant qui restait
+après la correction du sol) tient au blocage de la veine de 0,4 L, pas au
+sillage.** Pour comparer la traînée à la mesure, marge ≥ 0,6 (blocage
+≤ 1,6 %) ; à défaut, relever Cp de la veine au culot.
+
+*Plancher fixe sous loi de paroi* (`ahmed --plancher 1`, option ;
+`Body3D::plancher_fixe`) : le plan z = −½ devient une paroi de la
+maquette pour la loi de paroi (rang z = 0 en mailles pariétales, liens à
+q = ½, normale +z, distance de Spalart–Allmaras), comme la planche de sol de
+l'essai. L = 136, 25° : Cx 0,342 (glissant 0,335), C_K −0,004 (−0,013),
+C_B 0,140 (0,142), profils 0,061 (0,057) ; couche du plancher plus mince
+que dans l'essai (36,0 contre 34,3 m/s à z = 28 mm, 400 mm devant le nez :
+la planche de Lienhart commence plus en amont que l'entrée de la veine,
+1,4 L devant le nez). Gain faible sur l'avant, rien sur le culot : non
+retenu par défaut. L'échange de quantité de mouvement compte alors le
+plancher (Cx échange sans objet).
+
 ### Couche de la loi de paroi (défaut depuis novembre 2026)
 
 La loi de paroi (glissement de Bouzidi, viscosité ν_w = κ u_τ h du premier
@@ -5227,3 +5287,13 @@ passages alternés : collision de la veine 1,152–1,153 ms contre 1,156 ;
 collisions pariétales 0,031–0,041 contre 0,032–0,034 ms). Diagnostic `AILE_MACH` : une
 relecture de la grille la plus profonde par relevé (calcul de diagnostic
 seulement).
+
+### Plancher fixe sous loi de paroi (`ahmed --plancher 1`, option)
+
+Le rang z = 0 entier devient pariétal : à L = 136, 266 769 mailles
+pariétales au lieu de 28 253 (×9,4), soit 0,6 % de la veine ; mémoire des
+liens et de la loi de paroi en proportion (≈ 70 Mo). Mise en place : 18
+intersections par maille du rang (quelques secondes). Ahmed 25°, L = 136 :
+2 244 s contre 2 095 s pour 16 t* (+7 %, sur une carte partagée). Désactivé
+par défaut : aucun coût. Relevé du niveau de pression de la veine
+(`ahmed`) : quelques lectures du champ moyen à la fin.

@@ -119,6 +119,10 @@ pub struct Body3D {
     /// du rebond interpolé de Bouzidi ; maquette maillée seulement. Gardée
     /// par les grilles fines (`refined`).
     pub surfels: bool,
+    /// Plancher fixe (z = −½, avec `ground`) : paroi adhérente sous loi de
+    /// paroi, comme la maquette, au lieu du sol glissant ; reproduit la
+    /// planche de sol des souffleries sans tapis (corps d'Ahmed de Lienhart).
+    pub plancher_fixe: bool,
 }
 
 use std::sync::Arc;
@@ -226,6 +230,7 @@ impl Body3D {
             ground: false,
             features: None,
             surfels: false,
+            plancher_fixe: false,
         }
     }
 
@@ -384,12 +389,16 @@ impl Body3D {
             ground: setup.ground.is_some(),
             features,
             surfels: false,
+            plancher_fixe: false,
         };
         Ok((b, info))
     }
 
     /// Le point (réseau) est-il dans la maquette ?
     pub fn inside(&self, x: f64, y: f64, z: f64) -> bool {
+        if self.plancher_fixe && z < -0.5 {
+            return true;
+        }
         let [cx, cy, cz] = self.center;
         let lf = self.l as f64;
         let r = lf / 2.0;
@@ -469,6 +478,7 @@ impl Body3D {
             ground: false,
             features: self.features.as_ref().map(|f| Arc::new(f.transformed(|p| t(p)))),
             surfels: self.surfels,
+            plancher_fixe: false,
         }
     }
 
@@ -487,6 +497,12 @@ impl Body3D {
     /// Distance à la surface (mailles, sans signe), plafonnée à `cap`.
     /// `foil` : profil de l'aile (`Body3D::foil`), ignoré pour les autres formes.
     fn surface_distance(&self, p: [f64; 3], cap: f64, foil: &[[f64; 2]]) -> f64 {
+        let d = self.surface_distance_corps(p, cap, foil);
+        if self.plancher_fixe { d.min((p[2] + 0.5).abs()) } else { d }
+    }
+
+    /// Distance à la seule maquette (sans le plancher fixe).
+    fn surface_distance_corps(&self, p: [f64; 3], cap: f64, foil: &[[f64; 2]]) -> f64 {
         if let Some(m) = &self.mesh {
             return m.distance(p, cap);
         }
@@ -608,6 +624,14 @@ impl Body3D {
         };
         pass(&mut d, &fwd, false);
         pass(&mut d, &bwd, true);
+        // Plancher fixe (z = −½) : paroi pour Spalart–Allmaras partout.
+        if self.plancher_fixe {
+            for (c, v) in d.iter_mut().enumerate() {
+                if !solid[c] {
+                    *v = v.min((c / (nx * ny)) as f32 + 0.5);
+                }
+            }
+        }
         d
     }
 
