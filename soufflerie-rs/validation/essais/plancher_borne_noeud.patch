@@ -1,0 +1,67 @@
+Essai écarté (README, « Reflux à la paroi : le plancher du glissement ») :
+plancher du glissement borné par la vitesse du nœud, `SOUFFLERIE_PLANCHER=noeud`.
+Appliquer : `git apply soufflerie-rs/validation/essais/plancher_borne_noeud.patch`.
+Aile 64 : premier reflux moyen à la paroi (19°, x/c ≥ 0,775), 20° Cz 1,10 ; mais
+Cz max 1,52 à 16° (sous Ladson), et à 128 mailles aucun reflux (19° : 1,444).
+
+diff --git a/soufflerie-rs/lbm/src/gpu3d.rs b/soufflerie-rs/lbm/src/gpu3d.rs
+index 77f418a..2230c0b 100644
+--- a/soufflerie-rs/lbm/src/gpu3d.rs
++++ b/soufflerie-rs/lbm/src/gpu3d.rs
+@@ -855,6 +855,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups)
+ /// et la viscosité de la couche pariétale (< 0 : pas de loi de paroi), que
+ /// la collision relit ; le Newton de Spalding n'y fait plus attendre les
+ /// autres fils des groupes de la collision.
++/// Passe de la loi de paroi ; `SOUFFLERIE_PLANCHER=noeud` : plancher du
++/// glissement borné par la vitesse du nœud (essai).
++fn wall3_wgsl() -> String {
++    if std::env::var("SOUFFLERIE_PLANCHER").is_ok_and(|v| v == "noeud") {
++        WALL3_WGSL.replace("const PLANCHER_NOEUD = false;", "const PLANCHER_NOEUD = true;")
++    } else {
++        WALL3_WGSL.to_string()
++    }
++}
++
+ const WALL3_WGSL: &str = "
+ @group(0) @binding(0) var<uniform> P: Params;
+ @group(0) @binding(1) var<storage, read> macroBuf: array<vec4<f32>>;
+@@ -866,6 +876,7 @@ const WALL3_WGSL: &str = "
+ @group(0) @binding(7) var<storage, read> blk: array<u32>;
+ // Rang de chaque maille pariétale (dans l'ordre de leur numéro).
+ @group(0) @binding(8) var<storage, read> wcell: array<u32>;
++const PLANCHER_NOEUD = false;
+ SPARSE_FNS
+ LAM_FNS
+ SA_FNS
+@@ -1070,7 +1081,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups)
+       // pas ; là où le nœud donne plus (paroi convexe, couche plus mince que
+       // h, gradient adverse), le glissement reste celui du nœud. Diagnostic :
+       // sans plancher (4194304).
+-      if ((P.essai & 4194304u) == 0u) { us = max(us, ut - select(ut2 * ut2 * yw / (P.nu + nuw), dph, pg != 0.0)); }
++      if ((P.essai & 4194304u) == 0u) {
++        let pl = ut - select(ut2 * ut2 * yw / (P.nu + nuw), dph, pg != 0.0);
++        // Essai `SOUFFLERIE_PLANCHER=noeud` : plancher borné par la vitesse
++        // du nœud (la paroi ne pousse pas le fluide pariétal vers l'aval).
++        if (PLANCHER_NOEUD) { us = max(us, min(pl, ut0)); } else { us = max(us, pl); }
++      }
+       // Diagnostics : sans borne (4096) ; ancienne borne u_h − pente · h (8192).
+       if ((P.essai & 4096u) != 0u) { us = max(0.0, ut0 - ut2 * ut2 * y0 / (P.nu + nuw)); }
+       // Diagnostic : profil ancré à h seulement (131072).
+@@ -5750,7 +5766,7 @@ impl Gpu3D {
+         let wall_pass = (sa && wall_count > 0).then(|| {
+             let code = format!(
+                 "{PARAMS_WGSL}{}",
+-                WALL3_WGSL
++                wall3_wgsl()
+                     .replace("SPARSE_FNS", SPARSE_FNS)
+                     .replace("LAM_FNS", LAM_FNS)
+                     .replace("SA_FNS", SA_FNS)
+@@ -6218,7 +6234,7 @@ impl Gpu3D {
+         for (b, ro) in [(1, true), (2, true), (3, true), (4, false), (5, true), (6, true), (7, true), (8, true)] {
+             entries.push(storage(b, ro));
+         }
+-        let base = WALL3_WGSL.replace("SPARSE_FNS", SPARSE_FNS).replace("LAM_FNS", LAM_FNS);
++        let base = wall3_wgsl().replace("SPARSE_FNS", SPARSE_FNS).replace("LAM_FNS", LAM_FNS);
+         let code = match mode {
+             None => {
+                 self.tble = None;
