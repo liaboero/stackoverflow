@@ -2484,6 +2484,68 @@ indépendant de la marge (Cz 1,616 à 1,624, Cx 0,065 à 0,067 de 0,05 à
 64 mailles, 1,624 à 512 (avant : 1,62 → 1,73 de 64 à 256 à 16°, puis
 divergence). Toujours aucun reflux relevé.
 
+**À 128 mailles par corde** (même protocole ; marge du bilan 0,15 ou
+0,2 c selon la boîte valide) :
+
+| α | 64 Cz / Cx | 128 Cz / Cx | Ladson Cz | TMR SA Cz |
+| --- | --- | --- | --- | --- |
+| 14° | 1,452 / 0,0668 | 1,426 / 0,0467 | 1,44–1,45 | — |
+| 15° | 1,321 / 0,0759 | 1,449 / 0,0558 | 1,51–1,53 | 1,546 |
+| 16° | 1,560 / 0,0584 | **1,574** / 0,0587 | 1,57–1,58 | 1,62 |
+| 17° | 1,611 / 0,0880 | **1,620** / 0,0788 | 1,61–1,63 | 1,67 |
+| 18° | 1,518 / 0,1149 | 1,508 / 0,0951 | 1,0–1,2 | 1,69 |
+
+Le creux de 15° est un défaut de résolution : il disparaît à 128 mailles,
+où la courbe est monotone jusqu'au maximum. De 16 à 18°, 64 et 128
+mailles concordent à 1 % près (avant la correction : 5 à 9 % d'écart et
+aucune convergence en maillage), et le ×32 donne 1,624 à 17°. Cz suit
+Ladson à 16 et 17°. Le Cx de 128 mailles reste 2 à 3 fois celui de SA.
+
+**Reflux à la paroi : le plancher du glissement.** Au bord de fuite du
+×32 à 17°, le glissement de la paroi (0,046 à 0,098) dépasse la vitesse
+du premier nœud (0,024 à 0,070) : la paroi pousse le fluide pariétal vers
+l'aval. C'est le plancher u_s ≥ u_h − pente · h (profil de la couche
+pariétale ancré au point relevé ; section « Glissement des nœuds posés
+sur la paroi »). Quand la couche limite est résolue, le profil entre le
+nœud et h est plus raide que la pente de la loi d'équilibre, et le
+plancher interdit au fluide pariétal de ralentir. La loi elle-même
+permet le reflux : u_τ suit la direction de la vitesse relevée à h, qui
+peut s'inverser ; c'est le champ résolu qui n'y arrive pas. Essais (64
+mailles, 18°, sauf mention) :
+
+| Variante | 4° Cz / Cx | 17° Cz | 18° Cz | 19° Cz | Reflux moyen à la paroi |
+| --- | --- | --- | --- | --- | --- |
+| Défaut (plancher) | 0,452 / 0,0181 | 1,611 | 1,518 | 1,432 | aucun |
+| Sans plancher (`--essai 4194304`) | 0,450 / 0,0277 | — | 1,406 | — | aucun |
+| Glissement signé (67108864) | — | — | 1,538 | — | aucun |
+| Signé sans plancher (201326592) | — | — | 1,414 | — | aucun |
+| Plancher borné par le nœud, u_s ≤ u_n | 0,454 / 0,0180 | 1,508 | 1,483 | 1,319 | 19° : x/c ≥ 0,775 |
+| idem, 128 mailles | — | 1,526 | 1,467 | 1,444 | aucun |
+| ×32 à 17°, défaut / sans plancher | — | 1,624 / 1,532 | — | — | aucun |
+
+Sans plancher, la plaque se dégrade (θ 0,244, U_e/U 1,18) et l'aile à 4°
+aussi (Cx +53 %) : le plancher reste indispensable tant que la couche
+limite tient dans h. Le plancher borné par le nœud (la paroi ne pousse
+jamais le fluide pariétal, ce qui serait un frottement de signe opposé
+à u_τ²) ne change ni la plaque (échange / loi 0,00454 / 0,00400, θ
+0,199) ni l'aile à 4°, ni la marche (x_r 6,46 / 10,82 h, Re_θ 4 845).
+Il donne le premier reflux moyen à la paroi de la soufflerie (19°, 64
+mailles, du dernier quart de corde au bord de fuite) et un vrai
+décrochage à 20° (Cz 1,10, Cx 0,23 ; Ladson 1,0–1,2 après le maximum).
+Mais il abaisse le maximum sous la mesure (1,52 à 16° à 64 mailles, 1,54
+à 128, contre 1,57–1,63), et le reflux disparaît à 128 mailles : non
+convergé en maillage. Écarté (patch
+`validation/essais/plancher_borne_noeud.patch`, `SOUFFLERIE_PLANCHER=noeud`).
+
+**Ce qui reste.** Le maximum de portance est juste et convergé ; la chute
+au-delà (1,51 à 18°, contre 1,0–1,2) reste celle d'une couche limite qui
+s'épaissit sans reflux. Le reflux de bord de fuite tient au traitement
+du premier nœud quand la couche limite devient résolue : le plancher
+pousse, son absence dégrade l'attaché. Une formulation qui ne garderait
+le plancher que là où la couche limite tient dans h demanderait un
+critère de résolution local. Le β de « Raffinement de paroi par zones »
+en est un candidat (sans seuil réglé : β < 1 au raccord), à essayer.
+
 ### Programmes de diagnostic
 
 Les essais décrits dans ce document se refont avec les programmes de
