@@ -5359,3 +5359,35 @@ intersections par maille du rang (quelques secondes). Ahmed 25°, L = 136 :
 2 244 s contre 2 095 s pour 16 t* (+7 %, sur une carte partagée). Désactivé
 par défaut : aucun coût. Relevé du niveau de pression de la veine
 (`ahmed`) : quelques lectures du champ moyen à la fin.
+
+### Vitesses en demi-précision (`SOUFFLERIE_MACRO16`, défaut)
+
+Le champ macroscopique (u, ρ) que la collision écrit à chaque pas et que
+le transport de ν̃, les raccords, la loi de paroi et les relevés lisent passe
+de 16 à 8 octets par maille : (u_x, u_y) et (u_z, ρ − 1) en deux paires de
+flottants 16 bits (ρ − 1 et non ρ, pour garder les écarts de pression).
+Les accès des shaders sont récrits à la compilation (`macro16_code`) ;
+`SOUFFLERIE_MACRO16=0` revient au f32. GTX 1070, `banc/vitesse.sh`, médiane
+de trois passages alternés : `ahmed` 3,78 → 3,62 ms par pas (+4 %), `aile`
+9,17 → 8,60 (+7 %), `ailer` 115,8 → 110,4 (+5 %), `ar4c3` 269 → 255
+(+5 %). Mémoire : −8 octets par maille. Précision
+(tous les cas de contrôle, f32 → demi) : plaque 0,00454 / 0,00401
+inchangés ; aile 4° Cz 0,4516 → 0,4537 (± 0,0017), Cx 0,0181 → 0,0182 ;
+16° Cz 1,554 → 1,553 ; marche x_r 6,33 / 10,51 → 6,32 / 10,51 h, Re_θ
+4 922 → 4 894 ; Ahmed L = 64, Cx boîte ±0,1 L 0,409 → 0,409 (25°), 0,402
+→ 0,403 (35°), profils 0,130 et 0,089 inchangés : écarts dans le bruit
+des moyennes.
+Limite : la relecture (`Gpu3D::macros`) d'une petite perturbation sur une
+vitesse moyenne forte suit le pas des flottants 16 bits (≈ 10⁻⁴ à 0,17) ;
+les essais de Mach (`tests/mach3d.rs`, perturbations de 10⁻³) restent en
+f32. Retirer la vitesse d'entrée de u_x avant l'arrondi a été essayé et
+écarté : près des parois u − U ≈ −U perd la précision que la loi de paroi
+lit (marche Re_θ 4 922 → 4 628).
+
+**Propagation en place sur Ahmed (travail 9) : cause non trouvée.** La
+collision de la veine d'Ahmed reste 10 % plus lente en place qu'à deux jeux
+(1 626 contre 1 794 M mailles/s), alors que l'aile y gagne 2 % (1 904
+contre 1 865). Ni l'alignement des rangées (veine portée à un multiple de
+8 mailles en x : aucun effet ; l'aile perd 7 % à 564 mailles, pas à 552 ni
+528), ni le sol (mobile ou glissant), ni la taille des groupes de travail
+(32 à 256) ne l'expliquent ; un profileur matériel serait nécessaire.

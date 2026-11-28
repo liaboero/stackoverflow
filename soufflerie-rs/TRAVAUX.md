@@ -21,10 +21,10 @@ README (section du sujet, et « Coût de calcul des modifications »).
 
 | # | Travail | Gain attendu |
 | --- | --- | --- |
-| 9 | Propagation en place, veine boîte : écritures positives chez la voisine mieux groupées | les 11 % perdus |
+| 9 | Propagation en place, veine boîte : écritures positives chez la voisine mieux groupées | les 11 % perdus ; Ahmed seul (l'aile gagne 2 % en place), cause non trouvée : ni alignement des rangées, ni sol, ni taille des groupes (README, « Vitesses en demi-précision ») |
 | 10 | Propagation en place : interpolation des fantômes (2,3 → 3,0 ms) | ≈ 2 % du pas |
 | 11 | Collision pariétale (39 % de la bande passante) : listes de liens compactées | ≈ 5 % du pas |
-| 12 | Vitesses en demi-précision | ≈ 8 %, à juger sur la précision |
+| 12 | Vitesses en demi-précision | fait, par défaut : +4 à +7 % (Ahmed, aile, aile raffinée, `ar4c3`), −8 octets par maille, résultats dans le bruit des moyennes |
 
 ## Validation
 

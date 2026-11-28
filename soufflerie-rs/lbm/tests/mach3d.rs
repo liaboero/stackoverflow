@@ -33,6 +33,10 @@ fn machs() -> Vec<f64> {
 }
 
 fn veine(nx: usize, ny: usize, nz: usize, nu: f64) -> Option<Gpu3D> {
+    // Champ macroscopique en f32 : ces essais relisent des perturbations de
+    // 10⁻³ sur une vitesse moyenne imposée par l'état initial (veine
+    // périodique, vitesse d'entrée nulle), sous le pas des flottants 16 bits.
+    std::env::set_var("SOUFFLERIE_MACRO16", "0");
     let mut body = Body3D::new(Shape3D::Sphere, 4, 0.0);
     body.nx = nx;
     body.ny = ny;

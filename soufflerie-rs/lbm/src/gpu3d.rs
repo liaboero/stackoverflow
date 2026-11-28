@@ -185,7 +185,120 @@ fn wgsl_hook(label: &str, code: String) -> String {
     code
 }
 
+/// Champ macroscopique (u, ρ) en demi-précision (défaut ; `SOUFFLERIE_MACRO16=0` : f32) :
+/// 8 octets par maille au lieu de 16, (u_x, u_y) et (u_z, ρ − 1) en deux
+/// paires de flottants 16 bits (ρ − 1 garde la précision des écarts de
+/// pression).
+pub(crate) fn macro16() -> bool {
+    std::env::var("SOUFFLERIE_MACRO16").map_or(true, |v| v != "0")
+}
+
+/// Flottant IEEE 16 bits vers f32 (normaux, sous-normaux, infinis).
+pub(crate) fn half_to_f32(h: u16) -> f32 {
+    let s = ((h >> 15) & 1) as u32;
+    let e = ((h >> 10) & 0x1f) as i32;
+    let m = (h & 0x3ff) as u32;
+    let v = match e {
+        0 => m as f32 * (2.0f32).powi(-24),
+        31 => {
+            if m == 0 {
+                f32::INFINITY
+            } else {
+                f32::NAN
+            }
+        }
+        _ => f32::from_bits(((e + 112) as u32) << 23 | m << 13),
+    };
+    if s == 1 {
+        -v
+    } else {
+        v
+    }
+}
+
+/// Octets du champ macroscopique par maille.
+pub(crate) fn macro_bytes() -> u64 {
+    if macro16() {
+        8
+    } else {
+        16
+    }
+}
+
+/// Récrit les accès au champ macroscopique (`macroBuf`, `cmacro`, `pmacro`)
+/// pour la demi-précision : déclarations en `vec2<u32>`, écritures
+/// `X[i] = v;` en `X[i] = mpack(v);`, lectures `X[i]` en `munpack(X[i])`.
+fn macro16_code(code: String) -> String {
+    if !macro16() {
+        return code;
+    }
+    const NAMES: [&str; 3] = ["macroBuf", "cmacro", "pmacro"];
+    if !NAMES.iter().any(|n| code.contains(&format!("{n}["))) {
+        return code;
+    }
+    let mut s = code;
+    for n in NAMES {
+        s = s.replace(&format!("{n}: array<vec4<f32>>"), &format!("{n}: array<vec2<u32>>"));
+        let pat = format!("{n}[");
+        let mut out = String::with_capacity(s.len() + 256);
+        let mut rest = s.as_str();
+        while let Some(p) = rest.find(&pat) {
+            // Nom entier seulement (pas `xmacroBuf[`).
+            let prev = rest[..p].chars().next_back();
+            if prev.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                out.push_str(&rest[..p + pat.len()]);
+                rest = &rest[p + pat.len()..];
+                continue;
+            }
+            out.push_str(&rest[..p]);
+            let b = &rest[p..];
+            // Crochet fermant correspondant.
+            let mut depth = 0i32;
+            let mut end = 0;
+            for (k, ch) in b.char_indices() {
+                match ch {
+                    '[' => depth += 1,
+                    ']' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = k + 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let access = &b[..end];
+            let after = &b[end..];
+            let t = after.trim_start();
+            if t.starts_with('=') && !t.starts_with("==") {
+                let eq = after.find('=').unwrap();
+                let semi = after.find(';').expect("écriture du champ macroscopique sans ;");
+                let rhs = after[eq + 1..semi].trim();
+                out.push_str(&format!("{access} = mpack({rhs});"));
+                rest = &after[semi + 1..];
+            } else {
+                out.push_str(&format!("munpack({access})"));
+                rest = after;
+            }
+        }
+        out.push_str(rest);
+        s = out;
+    }
+    s + "
+fn mpack(v: vec4<f32>) -> vec2<u32> {
+  return vec2<u32>(pack2x16float(v.xy), pack2x16float(vec2<f32>(v.z, v.w - 1.0)));
+}
+fn munpack(p: vec2<u32>) -> vec4<f32> {
+  let a = unpack2x16float(p.x);
+  let b = unpack2x16float(p.y);
+  return vec4<f32>(a, b.x, b.y + 1.0);
+}
+"
+}
+
 fn compute_module_raw(device: &wgpu::Device, label: &str, code: String) -> wgpu::ShaderModule {
+    let code = macro16_code(code);
     let desc = wgpu::ShaderModuleDescriptor {
         label: Some(label),
         source: wgpu::ShaderSource::Wgsl(code.into()),
@@ -5462,7 +5575,7 @@ impl Gpu3D {
                 usage: wgpu::BufferUsages::UNIFORM,
             })
         });
-        let macro_buf = mk("macro3d", 16 * ns as u64, st);
+        let macro_buf = mk("macro3d", macro_bytes() * ns as u64, st);
         // Table des blocs pour les shaders (vide : grille boîte).
         let blk_data: Vec<u32> = match sparse.as_ref() {
             Some(m) => m.gpu_table(),
@@ -5708,7 +5821,7 @@ impl Gpu3D {
             } else {
                 device.create_shader_module(wgpu::ShaderModuleDescriptor {
                     label: Some(label),
-                    source: wgpu::ShaderSource::Wgsl(code.into()),
+                    source: wgpu::ShaderSource::Wgsl(macro16_code(code).into()),
                 })
             };
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -5801,7 +5914,7 @@ impl Gpu3D {
         let auto = |label: &str, code: &str| {
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
-                source: wgpu::ShaderSource::Wgsl(code.into()),
+                source: wgpu::ShaderSource::Wgsl(macro16_code(code.to_string()).into()),
             });
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(label),
@@ -7935,7 +8048,7 @@ impl Gpu3D {
     /// Champ macroscopique de la veine (u_x, u_y, u_z, ρ) par maille, tel
     /// qu'écrit au dernier pas (sous la zone raffinée : recopie de la grille fine).
     pub fn macros(&mut self) -> Vec<[f32; 4]> {
-        let size = 16 * self.n as u64;
+        let size = macro_bytes() * self.n as u64;
         let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("macro3d_read"),
             size,
@@ -7943,6 +8056,17 @@ impl Gpu3D {
             mapped_at_creation: false,
         });
         let v = self.read(&self.macro_buf, &staging, size);
+        if macro16() {
+            // Deux mots de deux flottants 16 bits : (u_x, u_y), (u_z, ρ − 1).
+            let h = |w: f32, hi: bool| {
+                let b = w.to_bits();
+                half_to_f32((if hi { b >> 16 } else { b & 0xffff }) as u16)
+            };
+            return v
+                .chunks_exact(2)
+                .map(|c| [h(c[0], false), h(c[0], true), h(c[1], false), h(c[1], true) + 1.0])
+                .collect();
+        }
         v.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect()
     }
 

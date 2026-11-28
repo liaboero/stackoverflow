@@ -238,7 +238,7 @@ simple, 1,175 en demi.
 | Tampon | Contenu | Taille |
 | --- | --- | --- |
 | populations | deux jeux de 19 valeurs de 16 bits | 76 à 80 octets par maille |
-| `macroBuf` | (u, ρ) en `vec4<f32>` | 16 octets par maille |
+| `macroBuf` | (u_x, u_y) et (u_z, ρ − 1) en flottants 16 bits (`vec4<f32>` avec `SOUFFLERIE_MACRO16=0`) | 8 octets par maille (16) |
 | `wall` | type de maille : fluide, solide (`0xffffffff`), fantôme (`0xfffffffe`), recouverte (`0xfffffffd`), ou rang pariétal | 4 octets |
 | `plain` | masque d'un bit des mailles fluides ordinaires | 1 bit |
 | ν̃, ou k et ε par paires, plus ν_t filtré en VLES | modèle de turbulence | k-ε : 8 octets de plus que SA ; VLES : 4 de plus |
