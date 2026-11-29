@@ -2546,6 +2546,42 @@ le plancher que là où la couche limite tient dans h demanderait un
 critère de résolution local. Le β de « Raffinement de paroi par zones »
 en est un candidat (sans seuil réglé : β < 1 au raccord), à essayer.
 
+**Plancher selon le critère β local** (option `SOUFFLERIE_PLANCHER=beta`,
+désactivée par défaut). Le plancher prolonge jusqu'à la paroi le profil
+d'équilibre à contrainte constante relevé à h ; Townsend et Mellor
+donnent τ(y) = τ_p + y dp/ds dans la couche interne, et ce prolongement
+cesse de valoir quand le gradient change la contrainte de plus que le
+frottement entre la paroi et h, β = h (1/ρ) dp/ds / u_τ² > 1. Le plancher
+n'est appliqué que si β ≤ 1 ; dp/ds est la différence centrée de ρ
+interpolé à ±2 mailles le long de la vitesse relevée (comme l'essai
+536870912). Le seuil 1 est celui de la définition, sans réglage. Aile, 15
+cordes dont 4 de moyenne (64 / 128 mailles par corde) :
+
+| α | 4° Cz / Cx | 16° | 17° | 18° | 19° | 20° |
+| --- | --- | --- | --- | --- | --- | --- |
+| Défaut | 0,454 / 0,0182 | 1,560 / 1,574 | 1,611 / 1,620 | 1,518 / 1,508 | 1,432 / — | 1,422 / — |
+| Plancher si β ≤ 1 | 0,448 / 0,0203 | 1,491 / 1,493 | 1,503 / 1,491 | 1,411 / 1,378 | **1,199 / 1,253** | **0,922** / — |
+| Ladson | 0,43–0,44 / 0,008 | 1,57–1,58 | 1,61–1,63 | 1,0–1,2 | — | — |
+| TMR SA | — | 1,62 | 1,67 | 1,69 | 1,60 | — |
+
+C'est le premier calcul de la soufflerie qui décroche vraiment, et de
+façon convergée en maillage (64 et 128 mailles à 1 à 4 % près). Le
+maximum est vers 17°, comme Ladson (17,1°), puis la portance tombe de
+1,50 à 1,25 à 19° et 0,92 à 20°, avec un reflux moyen à la paroi au
+bord de fuite (19° : x/c ≥ 0,60 à 64 mailles ; 0,91 à 0,96 à 128, où la
+bulle se referme juste avant le bord de fuite). Mais le maximum est 7 %
+sous la mesure (1,50 contre 1,61–1,63), et l'attaché perd : 4° Cx +11 %,
+Cz −1 %. La plaque reste proche (échange / loi 0,00462 / 0,00408 contre
+0,00454 / 0,00401, θ 0,211 contre 0,212) : sur l'aile, β > 1 sur
+presque tout l'extrados dès 4°, et le plancher y disparaît. La
+convergence en maillage du décrochage et l'abaissement du maximum vont
+ensemble : c'est la couche limite trop épaisse en amont (« couche lente
+numérique », excès de Cx) qui décolle trop tôt une fois que la paroi ne
+la pousse plus. Défaut inchangé ; l'option reste pour les études de
+décrochage. Coût : deux relevés interpolés de plus par maille pariétale
+dans la passe de la loi de paroi, quand l'option est active (rien sinon :
+constante de compilation).
+
 ### Programmes de diagnostic
 
 Les essais décrits dans ce document se refont avec les programmes de

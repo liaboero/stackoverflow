@@ -968,6 +968,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
 /// et la viscosité de la couche pariétale (< 0 : pas de loi de paroi), que
 /// la collision relit ; le Newton de Spalding n'y fait plus attendre les
 /// autres fils des groupes de la collision.
+/// Passe de la loi de paroi ; `SOUFFLERIE_PLANCHER=beta` : plancher du
+/// glissement seulement où β ≤ 1 (essai).
+fn wall3_wgsl() -> String {
+    if std::env::var("SOUFFLERIE_PLANCHER").is_ok_and(|v| v == "beta") {
+        WALL3_WGSL.replace("const PLANCHER_BETA = false;", "const PLANCHER_BETA = true;")
+    } else {
+        WALL3_WGSL.to_string()
+    }
+}
+
 const WALL3_WGSL: &str = "
 @group(0) @binding(0) var<uniform> P: Params;
 @group(0) @binding(1) var<storage, read> macroBuf: array<vec4<f32>>;
@@ -979,6 +989,7 @@ const WALL3_WGSL: &str = "
 @group(0) @binding(7) var<storage, read> blk: array<u32>;
 // Rang de chaque maille pariétale (dans l'ordre de leur numéro).
 @group(0) @binding(8) var<storage, read> wcell: array<u32>;
+const PLANCHER_BETA = false;
 SPARSE_FNS
 LAM_FNS
 SA_FNS
@@ -1046,6 +1057,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
     var th = tv0;
     // Gradient de pression cinématique le long du glissement (essai 8388608).
     var pg = 0.0;
+    // Gradient de pression filtré au point relevé (critère du plancher,
+    // `SOUFFLERIE_PLANCHER=beta`).
+    var pgb = 0.0;
     {
       // Loi de paroi alimentée à une hauteur fixe h = WM_H au-dessus du pied
       // de la normale (Kawai et Larsson 2012) : au premier nœud, l'erreur
@@ -1084,6 +1098,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
         th = us3 - dot(us3, gw.xyz) * gw.xyz;
         ut = length(th);
         yw = WM_H;
+        if (PLANCHER_BETA && ut > 1e-12) {
+          let e = th / ut;
+          let mp = mac_at(ps + 2.0 * e);
+          let mm = mac_at(ps - 2.0 * e);
+          pgb = select(0.0, (mp.w - mm.w) / (12.0 * rh), mp.w > 0.0 && mm.w > 0.0);
+        }
         // P = (1/ρ) dp/ds le long de la vitesse tangentielle relevée,
         // p = ρ c_s² = ρ/3.
         if ((P.essai & 8388608u) != 0u && ut > 1e-12) {
@@ -1183,7 +1203,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
       // pas ; là où le nœud donne plus (paroi convexe, couche plus mince que
       // h, gradient adverse), le glissement reste celui du nœud. Diagnostic :
       // sans plancher (4194304).
-      if ((P.essai & 4194304u) == 0u) { us = max(us, ut - select(ut2 * ut2 * yw / (P.nu + nuw), dph, pg != 0.0)); }
+      // Plancher : profil d'équilibre (contrainte constante) prolongé de h à
+      // la paroi. Essai `SOUFFLERIE_PLANCHER=beta` : seulement là où ce
+      // prolongement vaut, β = h (1/ρ) dp/ds / u_τ² ≤ 1 (Townsend, Mellor :
+      // au-delà, le gradient de pression change la contrainte de plus que le
+      // frottement entre la paroi et h).
+      let beta_ok = !PLANCHER_BETA || pgb * yw <= ut2 * ut2;
+      if ((P.essai & 4194304u) == 0u && beta_ok) { us = max(us, ut - select(ut2 * ut2 * yw / (P.nu + nuw), dph, pg != 0.0)); }
       // Diagnostics : sans borne (4096) ; ancienne borne u_h − pente · h (8192).
       if ((P.essai & 4096u) != 0u) { us = max(0.0, ut0 - ut2 * ut2 * y0 / (P.nu + nuw)); }
       // Diagnostic : profil ancré à h seulement (131072).
@@ -5893,7 +5919,7 @@ impl Gpu3D {
         let wall_pass = (sa && wall_count > 0).then(|| {
             let code = format!(
                 "{PARAMS_WGSL}{}",
-                WALL3_WGSL
+                wall3_wgsl()
                     .replace("SPARSE_FNS", SPARSE_FNS)
                     .replace("LAM_FNS", LAM_FNS)
                     .replace("SA_FNS", SA_FNS)
@@ -6361,7 +6387,7 @@ impl Gpu3D {
         for (b, ro) in [(1, true), (2, true), (3, true), (4, false), (5, true), (6, true), (7, true), (8, true)] {
             entries.push(storage(b, ro));
         }
-        let base = WALL3_WGSL.replace("SPARSE_FNS", SPARSE_FNS).replace("LAM_FNS", LAM_FNS);
+        let base = wall3_wgsl().replace("SPARSE_FNS", SPARSE_FNS).replace("LAM_FNS", LAM_FNS);
         let code = match mode {
             None => {
                 self.tble = None;
