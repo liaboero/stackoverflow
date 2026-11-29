@@ -1023,10 +1023,16 @@ impl Link3 {
             if ep {
                 format!(
                     "@group(0) @binding({blk}) var<storage, read> cblk: array<u32>;
+// Repli d'une coordonnée sortie d'au plus une maille (voisines d'un fantôme) :
+// un ajout ou un retrait au lieu d'un modulo entier signé.
+fn wrapc(v: i32, n: u32) -> u32 {{
+  let m = i32(n);
+  return u32(select(select(v, v - m, v >= m), v + m, v < 0));
+}}
 fn cidw(x0: i32, y0: i32, z0: i32) -> u32 {{
-  let x = u32((x0 + i32(P.cnx)) % i32(P.cnx));
-  let y = u32((y0 + i32(P.cny)) % i32(P.cny));
-  let z = u32((z0 + i32(P.cnz)) % i32(P.cnz));
+  let x = wrapc(x0, P.cnx);
+  let y = wrapc(y0, P.cny);
+  let z = wrapc(z0, P.cnz);
   if (P.cbnx == 0u) {{ return x + P.cnx * (y + P.cny * z); }}
   let s = cblk[(x >> 3u) + P.cbnx * ((y >> 3u) + P.cbny * (z >> 3u))];
   return s * 512u + (x & 7u) + 8u * ((y & 7u) + 8u * (z & 7u));

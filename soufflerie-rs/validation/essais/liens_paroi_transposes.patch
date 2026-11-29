@@ -1,0 +1,104 @@
+diff --git a/soufflerie-rs/lbm/src/gpu3d.rs b/soufflerie-rs/lbm/src/gpu3d.rs
+index e0692c1..374e797 100644
+--- a/soufflerie-rs/lbm/src/gpu3d.rs
++++ b/soufflerie-rs/lbm/src/gpu3d.rs
+@@ -216,6 +216,28 @@ pub(crate) fn half_to_f32(h: u16) -> f32 {
+     }
+ }
+ 
++/// Liens de paroi compactés (`SOUFFLERIE_LIENS_COMPACTS`) : la collision
++/// pariétale lit, par maille, un masque des liens actifs et les seuls (q,
++/// normale) de ces liens (≈ 5 sur 18) au lieu des 36 valeurs de `qbuf`.
++pub(crate) fn liens_compacts() -> bool {
++    std::env::var("SOUFFLERIE_LIENS_COMPACTS").is_ok_and(|v| v == "1")
++}
++
++/// Tampon des liens compactés à partir de `qbuf` ([q 18 W | normales 18 W]) :
++/// en tête, (masque, début) par maille pariétale, puis les paires (q,
++/// normale) des liens actifs (q ou normale non nuls), en mots de 32 bits.
++fn compact_links(qs: &[f32], w: usize) -> Vec<u32> {
++    // Rangement transposé : lien d puis maille k, fractions puis normales.
++    let mut out = vec![0u32; (36 * w).max(1)];
++    for k in 0..w {
++        for d in 0..18 {
++            out[d * w + k] = qs[18 * k + d].to_bits();
++            out[18 * w + d * w + k] = qs[18 * w + 18 * k + d].to_bits();
++        }
++    }
++    out
++}
++
+ /// Octets du champ macroscopique par maille.
+ pub(crate) fn macro_bytes() -> u64 {
+     if macro16() {
+@@ -1648,6 +1670,7 @@ fn wgsl_step(fp16: bool, p16: bool, walls: bool, surf: bool, ep: bool) -> String
+ @group(0) @binding(15) var<storage, read> wcell: array<u32>;
+ // Mailles fluides ordinaires (un bit par maille ; voir `plain_mask`).
+ @group(0) @binding(16) var<storage, read> plain: array<u32>;
++{qc_decl}
+ {SPARSE_FNS}
+ {lam_fns}
+ {sa_fns}
+@@ -2013,6 +2036,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups)
+                 "  let qa = array<f32, 18>({});\n",
+                 (0..18).map(|k| format!("qbuf[wk * 18u + {k}u]")).collect::<Vec<_>>().join(", ")
+             )
++        } else if walls && liens_compacts() {
++            let mut t = String::from("  var qa: array<f32, 18>;
++  var ca: array<f32, 18>;
++");
++            for k in 0..18 {
++                let _ = write!(
++                    t,
++                    "  qa[{k}] = bitcast<f32>(qc[{k}u * WALLN_C + wk]);
++  ca[{k}] = bitcast<f32>(qc[{}u * WALLN_C + wk]);
++",
++                    18 + k
++                );
++            }
++            t
+         } else if walls {
+             format!(
+                 "  let qa = array<f32, 18>({});
+@@ -2025,6 +2062,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups)
+         } else {
+             String::new()
+         },
++        qc_decl = if walls && !surf && liens_compacts() {
++            "// Liens de paroi compactés (`compact_links`).
++@group(0) @binding(17) var<storage, read> qc: array<u32>;"
++        } else {
++            ""
++        },
+         skip = if walls { "" } else { "  // Maille pariétale : passe à part.\n  if (wk0 != 0u) { return; }" },
+         rho = sum_expr(|_| 1),
+         jx = sum_expr(|i| C3[i][0]),
+@@ -5664,6 +5707,12 @@ impl Gpu3D {
+             contents: bytemuck::cast_slice(&qs),
+             usage: wgpu::BufferUsages::STORAGE,
+         });
++        let qc_data: Vec<u32> = if !body.surfels && liens_compacts() { compact_links(&qs, wall_count) } else { vec![0] };
++        let qc_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
++            label: Some("qc3d"),
++            contents: bytemuck::cast_slice(&qc_data),
++            usage: wgpu::BufferUsages::STORAGE,
++        });
+         // Spalart–Allmaras : normale et distance des mailles pariétales (dans
+         // l'ordre de leur numéro).
+         let geo: Vec<[f32; 4]> = if sa {
+@@ -5768,6 +5817,7 @@ impl Gpu3D {
+                 storage(14, true),
+                 storage(15, true),
+                 storage(16, true),
++                storage(17, true),
+             ],
+         });
+         let sa_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+@@ -5953,6 +6003,7 @@ impl Gpu3D {
+                         buf_entry(14, &blk_buf, None),
+                         buf_entry(15, &step_list_buf, None),
+                         buf_entry(16, &plain_buf, None),
++                        buf_entry(17, &qc_buf, None),
+                     ],
+                 })
+             })

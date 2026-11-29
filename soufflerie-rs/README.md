@@ -5391,3 +5391,25 @@ contre 1 865). Ni l'alignement des rangées (veine portée à un multiple de
 8 mailles en x : aucun effet ; l'aile perd 7 % à 564 mailles, pas à 552 ni
 528), ni le sol (mobile ou glissant), ni la taille des groupes de travail
 (32 à 256) ne l'expliquent ; un profileur matériel serait nécessaire.
+
+### Repli des voisines des fantômes sans modulo (travail 10)
+
+En place, chaque fantôme d'un raccord écrit ses 9 populations positives chez
+ses voisines (`cidw`), dont les coordonnées étaient repliées dans la boîte
+par trois modulos d'entiers signés, coûteux sur le GPU. Le décalage ne
+dépassant pas une maille, un ajout ou un retrait conditionnel suffit
+(`wrapc`) ; résultats identiques au bit près (plaque, aile, marche, Ahmed).
+Interpolation du raccord ×8 → ×16 d'`ar4c3` 2,77 → 2,64 ms ; pas complet
+(`banc/vitesse.sh`, cinq passages) `ailer` 110,9 → 109,5 ms, `ar4c3` 257 →
+254 ms (+1 %). Mémoire : aucune. Le reste de l'écart avec les deux jeux
+(2,23 ms) tient aux écritures dispersées chez les voisines.
+
+**Liens de paroi compactés ou transposés (travail 11) : écarté.** La
+collision pariétale lit 144 octets par maille (18 fractions q et 18
+normales, ≈ 5 liens actifs). Deux rangements essayés derrière une option
+(`validation/essais/liens_paroi_transposes.patch`) : liens actifs seuls
+(masque et début par maille, puis paires (q, normale)), couche ×16
+d'`ar4c3` 1,84 → 2,44 ms ; tableau transposé (lien puis maille, lectures
+groupées sur le warp), 1,86 → 2,00 ms. Plus lents tous deux : la passe est
+limitée par la latence et la divergence de ses branches, non par les octets
+des liens.
