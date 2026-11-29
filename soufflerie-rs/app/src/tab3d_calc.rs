@@ -97,7 +97,8 @@ pub struct Settings {
     /// (`--bande-corde 0.125`).
     pub band_chord: bool,
     /// Représentation de la paroi (maquette STL) : 0 liens de Bouzidi
-    /// (défaut), 1 surfels (paroi volumique), 2 surfels avec rebond miroir.
+    /// (défaut), 1 surfels (paroi volumique), 2 surfels avec rebond miroir,
+    /// 3 surfels avec rebond miroir et reconstruction linéaire.
     pub surfels: u8,
     /// Paroi : 0 auto (loi de paroi dès Re = 5·10⁴), 1 loi de paroi, 2 sans.
     pub wall: u8,
@@ -428,6 +429,12 @@ pub fn worker(shared: Arc<Mutex<Shared>>, repaint: impl Fn() + Send + 'static) {
                 std::env::set_var("SOUFFLERIE_SURFELS_MIROIR", "1");
             } else {
                 std::env::remove_var("SOUFFLERIE_SURFELS_MIROIR");
+            }
+            // Reconstruction linéaire (implique le miroir) : `surfel3d::recon_on`.
+            if st.surfels == 3 {
+                std::env::set_var("SOUFFLERIE_SURFELS_RECON", "1");
+            } else {
+                std::env::remove_var("SOUFFLERIE_SURFELS_RECON");
             }
             match b.and_then(|b| {
                 let bands = bands_of(&b, &mut note);

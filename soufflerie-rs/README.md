@@ -3352,13 +3352,70 @@ de fuite des surfels reste plus bas que celui de Bouzidi (premier rang
 0,06 / 0,04 contre 0,08 / 0,14 ; miroir 0,07 / 0,09). Le dédoublement
 demande des mailles hors grille dans toutes les passes (inchangé).
 
-**Suite** (dans l'ordre) : (1) reconstruction linéaire de la part
-transmise et du rassemblement dans les voxels coupés, f(y) + g·(r − r_y)
-avec g tiré d'une maille voisine entièrement fluide le long de la normale ;
-la correction du rassemblement est l'opposée de celle de la part transmise
-(masse exacte) et se calcule dans la passe des surfels comme les cibles du
-miroir ; c'est le mélange de la maille, et non plus la paroi, qui reste
-d'ordre 1 ; (2) voxels dédoublés au bord de fuite.
+**Reconstruction linéaire des voxels coupés (`SOUFFLERIE_SURFELS_RECON=1`,
+implique le miroir, désactivée).** Chaque voxel coupé est lu comme un
+profil le long de la normale, f(r) = f(y) + g_n (r − r_y)·n_y, au lieu d'une
+valeur uniforme : r_y centre de sa partie fluide (plan moyen de ses
+surfels, découpe exacte du cube), n_y normale moyenne (aire),
+g_n = (f*(y′) − f*(y)) / ((r_y′ − r_y)·n_y), y′ la voisine entièrement
+fluide la plus alignée avec n_y. Chaque part prend la valeur du profil en
+son centre : parts rassemblées et rebondies (centres exacts de la découpe
+miroir, `surfel::mirror_overlaps`), et part transmise, dont la pente est
+l'opposée de la somme des autres (masse exacte, au bit près de la dérive
+sans l'option). La valeur d'une part reste entre f(y) − Δ et f(y) + Δ
+(Δ = f*(y′) − f*(y)) : pente bornée à ±1, et, quand la part transmise est
+petite, toutes les pentes de la (maille, direction) réduites d'autant
+(sans borne, une sphère maillée finement diverge : la part transmise
+extrapolait au-delà de plusieurs mailles). Les voxels traversés par deux
+faces opposées (bord de fuite) restent uniformes. Les différences
+f*(y′) − f*(y) de la part transmise sont calculées par des fils
+supplémentaires de la passe des surfels (une case par (maille, direction)).
+
+Sphère à Re = 100, même veine à l'échelle du diamètre
+(`sphere_conv`, Cx échange / bilan sur boîte) :
+
+| Mailles par diamètre | Bouzidi | Surfels | Surfels + miroir | Surfels + reconstruction |
+| --- | --- | --- | --- | --- |
+| 8 | 1,239 / 1,242 | 1,250 / 1,249 | 1,223 / 1,219 | **1,122 / 1,129** |
+| 16 | 1,146 / 1,134 | 1,160 / 1,158 | 1,160 / 1,148 | **1,143 / 1,130** |
+| 24 | 1,138 / 1,133 | | | |
+
+Valeur convergée ≈ 1,135 : la reconstruction en est à 1 % dès 8 mailles
+par diamètre, Bouzidi à 9 % (le test `surfels_sphere_re100`, qui demande
+l'accord avec Bouzidi à 8 mailles, échoue donc avec l'option). Autres cas :
+
+| Cas | Surfels | Miroir | Reconstruction | Bouzidi |
+| --- | --- | --- | --- | --- |
+| Masse Σ V ρ, sphère, 4 000 pas : dérive | 5,7·10⁻⁵ | 5,7·10⁻⁵ | 5,7·10⁻⁵ | 1,6·10⁻⁴ |
+| Poiseuille droit / incliné : débit | +0,35 % / +0,71 % | +0,35 % / +0,48 % | +0,36 % / +0,48 % | — |
+| Aile 4°, Re = 2 000 sans modèle : perte de p₀ à x/c = 0 ; à 1 | 0,042 ; 0,204 | — | 0,025 ; 0,196 | 0,014 ; 0,195 |
+| Aile 4°, Re = 6·10⁶, 4 cordes : perte de p₀ à x/c = 0 | 0,049 | 0,033 | 0,027 | 0,011 |
+| Aile 4°, 12 cordes : bilan Cz / Cx | 0,399 / 0,0432 | 0,414 / 0,0418 | 0,404 / 0,0392 | 0,457 / 0,0156 |
+| `plaque3d 64` : frottement échange / loi ; δ* à 0,6 L ; Cx échange | 0,00365 / 0,00329 ; 0,62 ; 0,055 | 0,00374 / 0,00336 ; 0,59 ; 0,051 | 0,00385 / 0,00345 ; 0,55 ; 0,048 | 0,00417 / 0,00404 ; 0,26 ; 0,019 |
+
+En laminaire, la reconstruction rend les surfels plus justes que Bouzidi
+(sphère) et ramène la perte du bord d'attaque près de la sienne (0,025
+contre 0,014 ; en aval, pertes égales). En turbulent, l'écart reste grand :
+la perte d'arrêt est divisée par 1,8 mais la couche limite de la plaque
+reste deux fois trop épaisse et la traînée de l'aile 2,5 fois celle de
+Bouzidi ; l'effort du nez reste à 1,57 q. L'erreur dominante n'est donc plus
+la répartition des populations mais la paroi turbulente des surfels
+(contrainte de la loi de paroi imposée par le rebond, viscosité turbulente
+des voxels coupés), que Bouzidi traite par le glissement du premier nœud.
+Option laissée désactivée : les surfels ne sont pas aussi justes que
+Bouzidi en turbulent.
+
+**Bord de fuite : dédoublement non fait.** Il demande, pour les voxels
+traversés par deux faces (603 sur la grille fine de l'aile), un second jeu
+de populations hors de la grille, lu et écrit par toutes les passes
+(collision, ν̃, raccords, propagation en place, relevés). Avec un Cx
+d'aile encore 2,5 fois trop fort pour une autre raison, son effet ne se
+mesurerait pas ; il vient après la paroi turbulente.
+
+**Suite** (dans l'ordre) : (1) paroi turbulente des surfels : viscosité
+de la loi de paroi (κ u_τ y) dans les voxels coupés et leurs voisins, comme
+le premier nœud de Bouzidi, et contrainte appliquée par le relevé à la
+hauteur de raccord ; (2) voxels dédoublés au bord de fuite.
 
 ## Domaine de Mach du D3Q19
 
@@ -5263,6 +5320,17 @@ GPU partagé à 100 % par d'autres calculs) : collision pariétale de la grille
 fine 4,5 / 4,5 ms sans l'option, 3,6 / 3,7 ms avec, somme des passes 27 / 28
 contre 21 / 15 ms : écart dans la dispersion, non mesurable sur ce GPU
 partagé.
+
+### Reconstruction linéaire des surfels (`SOUFFLERIE_SURFELS_RECON=1`, désactivée)
+
+Défaut et autres variantes des surfels : shaders inchangés. Avec l'option
+(aile 4°, 64 mailles par corde, `AILE_PROFIL=100`, GPU libre pendant la
+mesure) : pas complet 7,34 ms contre 7,20 avec le miroir, 6,58 avec les
+surfels et 4,22 avec Bouzidi ; passe pariétale de la grille fine 1,82 ms
+(miroir 1,67, surfels 1,35, Bouzidi 0,15). Préparation : 7,7 / 14,1 /
+29,6 s sur les trois grilles (miroir seul 7,1 / 12,9 / 26,9 s). Mémoire :
+8 octets de plus par entrée du rassemblement et par source du miroir,
+12 octets par (maille, direction) de la part transmise.
 
 ### Correction du défaut cubique du D3Q19 (`MACH3_BIT`)
 

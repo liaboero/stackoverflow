@@ -233,6 +233,13 @@ pub struct SurfelSetup {
     pub mt_start: Vec<u32>,
     pub msub_start: Vec<u32>,
     pub msub: Vec<(u32, f32)>,
+    /// Reconstruction linéaire (`recon_on`) : par entrée de `gath` et de
+    /// `msub`, (maille y', pente M κ) ; cases r après les cibles du miroir,
+    /// (y, y', direction) : f*(y') − f*(y) (entrées `recv` d'indice
+    /// 9 n + T + r). Vides sans l'option.
+    pub gath_k: Vec<(u32, f32)>,
+    pub msub_k: Vec<(u32, f32)>,
+    pub rec: Vec<(u32, u32, u32)>,
     pub stats: Stats,
 }
 
@@ -242,6 +249,15 @@ pub struct SurfelSetup {
 /// parallélépipède. La perturbation de la loi de paroi reste uniforme.
 pub fn mirror_on() -> bool {
     std::env::var("SOUFFLERIE_SURFELS_MIROIR").is_ok_and(|v| v == "1")
+}
+
+/// Reconstruction linéaire des populations des voxels coupés
+/// (`SOUFFLERIE_SURFELS_RECON=1`, implique le rebond miroir) : chaque part
+/// rassemblée, rebondie ou transmise prend la valeur du profil
+/// f(y) + g_n (r − r_y)·n_y en son centre, au lieu de la moyenne du voxel.
+/// Les pentes des parts d'un voxel se compensent : masse exacte.
+pub fn recon_on() -> bool {
+    std::env::var("SOUFFLERIE_SURFELS_RECON").is_ok_and(|v| v == "1")
 }
 
 /// Hauteur du relevé de la loi de paroi au-dessus du surfel (mailles), celle
@@ -500,9 +516,156 @@ pub fn prepare(tris: &[Tri], dims: [usize; 3], wrap: [bool; 3], ghost: bool) -> 
         }
     }
     let win_at = |c: usize, i: usize| -> f64 { win.get(&c).map_or(0.0, |w| w[i]).min(vol64(c)) };
+    // Rebond miroir et reconstruction linéaire (`recon_on`, qui l'implique).
+    let recon = recon_on();
+    let mirror = mirror_on() || recon;
+    let nk = keep.len();
+    let mirrors: Vec<Vec<Vec<([i32; 3], [i32; 3], f64, [f64; 3])>>> = if mirror {
+        keep.par_iter().map(|&s| (0..9).map(|p| ls.mirror(s, p)).collect()).collect()
+    } else {
+        Vec::new()
+    };
+    // Reconstruction : par maille rassemblée y, normale n_y, centre de sa
+    // partie fluide (décalage au nœud), maille voisine y' entièrement fluide
+    // le long de la normale et distance normale entre leurs centres. La
+    // population de y est lue comme le profil f(y) + g_n (r − r_y)·n_y,
+    // g_n = (f(y') − f(y)) / ((r_y' − r_y)·n_y).
+    let info: HashMap<usize, ([f64; 3], [f64; 3], usize, f64)> = if recon {
+        // Plan local des surfels du voxel (aire), et normales des surfels qui
+        // rassemblent dans les mailles sans surfel.
+        let mut own: HashMap<usize, ([f64; 3], [f64; 3], f64, Vec<[f64; 3]>)> = HashMap::new();
+        let mut near: HashMap<usize, [f64; 3]> = HashMap::new();
+        for (k, &s) in keep.iter().enumerate() {
+            let sf = &ls.surfels[s];
+            if let Some(c) = cell_of(sf.voxel) {
+                let e = own.entry(c).or_insert(([0.0; 3], [0.0; 3], 0.0, Vec::new()));
+                for a in 0..3 {
+                    e.0[a] += sf.area * sf.normal[a];
+                    e.1[a] += sf.area * (sf.center[a] - sf.voxel[a] as f64);
+                }
+                e.2 += sf.area;
+                e.3.push(sf.normal);
+            }
+            for p in 0..9 {
+                for &(c, w) in &pairs[k][p] {
+                    let e = near.entry(c).or_insert([0.0; 3]);
+                    for a in 0..3 {
+                        e[a] += w * sf.normal[a];
+                    }
+                }
+            }
+        }
+        let unit = |v: [f64; 3]| {
+            let l = dot(v, v).sqrt();
+            if l > 0.0 { Some(v.map(|x| x / l)) } else { None }
+        };
+        let mut info = HashMap::new();
+        for (&c, nv) in &near {
+            let node = [(c % nx) as i32, ((c / nx) % ny) as i32, (c / (nx * ny)) as i32];
+            let (n, off) = match own.get(&c) {
+                Some((an, ac, a, ns)) => {
+                    let Some(n) = unit(*an) else { continue };
+                    // Pas de paroi mince (bord de fuite : faces opposées dans le
+                    // voxel) ; nez arrondi et arêtes gardés, plan moyen.
+                    if ns.iter().any(|m| ns.iter().any(|q| dot(*m, *q) < -0.5)) {
+                        continue;
+                    }
+                    let pc = ac.map(|v| v / a);
+                    let (v, g) = surfel::planar_fluid_centroid([0.0; 3], n, dot(n, pc));
+                    if v <= 0.0 {
+                        continue;
+                    }
+                    (n, g)
+                }
+                None => {
+                    let Some(n) = unit(*nv) else { continue };
+                    if vol[c] < 1.0 {
+                        continue;
+                    }
+                    (n, [0.0; 3])
+                }
+            };
+            // Voisine entièrement fluide la plus alignée avec la normale.
+            let mut best: Option<(f64, usize, f64)> = None;
+            for i in 1..19 {
+                let ci = cvec(i);
+                let al = dot(ci, n) / dot(ci, ci).sqrt();
+                if al <= 0.5 {
+                    continue;
+                }
+                let q = [0, 1, 2].map(|a| node[a] + C19[i][a]);
+                let Some(cn) = cell_of(q) else { continue };
+                if vol[cn] < 1.0 || is_ghost(cn) {
+                    continue;
+                }
+                if best.is_none_or(|b| al > b.0) {
+                    best = Some((al, cn, dot([0, 1, 2].map(|a| ci[a] - off[a]), n)));
+                }
+            }
+            if let Some((_, cn, den)) = best {
+                if den > 1e-6 {
+                    info.insert(c, (n, off, cn, den));
+                }
+            }
+        }
+        info
+    } else {
+        HashMap::new()
+    };
+    // Pente d'une part de volume de centre g de la maille y (nœud vy) :
+    // (y', κ), κ = ((g − vy − décalage)·n_y) / dénominateur, bornée à ±1.
+    let kappa = |cy: usize, vy: [i32; 3], g: [f64; 3]| -> Option<(usize, f64)> {
+        let (n, off, cn, den) = info.get(&cy)?;
+        let r = [0, 1, 2].map(|a| g[a] - vy[a] as f64 - off[a]);
+        // Valeur de la part entre f(y) − Δ et f(y) + Δ (Δ = f(y') − f(y)) :
+        // pas d'extrapolation au-delà d'une maille, pas d'extremum nouveau.
+        Some((*cn, (dot(r, *n) / den).clamp(-1.0, 1.0)))
+    };
+    // Somme des pentes M κ rassemblées par (maille, direction entrante) : la
+    // part transmise porte l'opposée (masse exacte).
+    let mut acc: HashMap<(usize, usize), f64> = HashMap::new();
+    // Pentes du rassemblement par (surfel, paire, maille).
+    let mut gk: HashMap<(usize, usize, usize), (usize, f64)> = HashMap::new();
+    // Réduction des pentes d'une (maille, direction) : la part transmise T
+    // porte −Σ M κ, soit une pente −Σ M κ / T bornée elle aussi à ±1 ; au-delà,
+    // toutes les pentes de cette (maille, direction) sont réduites d'autant
+    // (masse exacte).
+    let mut lim: HashMap<(usize, usize), f64> = HashMap::new();
+    if recon {
+        for pass in 0..2 {
+            for (k, &s) in keep.iter().enumerate() {
+                for p in 0..9 {
+                    let Some((_, i)) = dirs(s, p) else { continue };
+                    for &(vy, _, m, g) in &mirrors[k][p] {
+                        let Some(cy) = cell_of(vy) else { continue };
+                        if vol[cy] == 0.0 {
+                            continue;
+                        }
+                        let Some((cn, kp)) = kappa(cy, vy, g) else { continue };
+                        let sc = gscale.get(&(cy, i)).copied().unwrap_or(1.0);
+                        if pass == 0 {
+                            *acc.entry((cy, i)).or_insert(0.0) += m * sc * kp;
+                        } else {
+                            let e = gk.entry((k, p, cy)).or_insert((cn, 0.0));
+                            e.1 += m * sc * kp * lim[&(cy, i)];
+                        }
+                    }
+                }
+            }
+            if pass == 0 {
+                for (&(c, i), a) in acc.iter_mut() {
+                    let t = (vol64(c) - win_at(c, i)).max(0.0);
+                    let r = if a.abs() > t { t / a.abs() } else { 1.0 };
+                    lim.insert((c, i), r);
+                    *a *= r;
+                }
+            }
+        }
+    }
     // Tables du rassemblement.
     let mut gath_start = vec![0u32];
     let mut gath: Vec<(u32, f32)> = Vec::new();
+    let mut gath_k: Vec<(u32, f32)> = Vec::new();
     let mut rest_force = Vec::with_capacity(keep.len());
     for (k, &s) in keep.iter().enumerate() {
         let mut fr = [0.0f64; 3];
@@ -512,6 +675,10 @@ pub fn prepare(tris: &[Tri], dims: [usize; 3], wrap: [bool; 3], ghost: bool) -> 
                 for &(c, w) in &pairs[k][p] {
                     let w = w * gscale.get(&(c, i)).copied().unwrap_or(1.0);
                     gath.push((c as u32, w as f32));
+                    if recon {
+                        let (cn, wk) = gk.get(&(k, p, c)).copied().unwrap_or((c, 0.0));
+                        gath_k.push((cn as u32, wk as f32));
+                    }
                     // Repos : Γⁱⁿ = Γᵒᵘᵗ = wᵢ Σ w, effort 2 cᵢ Γⁱⁿ.
                     for a in 0..3 {
                         fr[a] += 2.0 * ci[a] * w19(i) * w;
@@ -524,15 +691,9 @@ pub fn prepare(tris: &[Tri], dims: [usize; 3], wrap: [bool; 3], ghost: bool) -> 
     }
     // Entrées de dispersion par (maille, direction sortante) : (case 9 k + p, w),
     // ou, rebond miroir, (9 n + t, w) pour la cible t.
-    let mirror = mirror_on();
-    let nk = keep.len();
     let mut scat: HashMap<usize, Vec<(usize, u32, f64)>> = HashMap::new();
     let (mut mt_start, mut msub_start, mut msub) = (Vec::new(), Vec::new(), Vec::new());
-    let mirrors: Vec<Vec<Vec<([i32; 3], [i32; 3], f64)>>> = if mirror {
-        keep.par_iter().map(|&s| (0..9).map(|p| ls.mirror(s, p)).collect()).collect()
-    } else {
-        Vec::new()
-    };
+    let mut msub_k: Vec<(u32, f32)> = Vec::new();
     if mirror {
         mt_start.push(0u32);
         msub_start.push(0u32);
@@ -551,7 +712,7 @@ pub fn prepare(tris: &[Tri], dims: [usize; 3], wrap: [bool; 3], ghost: bool) -> 
                 }
                 if mirror {
                     let t = msub_start.len() - 1;
-                    for &(vy, vx, m) in &mirrors[k][p] {
+                    for &(vy, vx, m, gm) in &mirrors[k][p] {
                         if cell_of(vx) != Some(c) {
                             continue;
                         }
@@ -561,6 +722,11 @@ pub fn prepare(tris: &[Tri], dims: [usize; 3], wrap: [bool; 3], ghost: bool) -> 
                         }
                         let g = gscale.get(&(cy, i)).copied().unwrap_or(1.0);
                         msub.push((cy as u32, (m * g / w) as f32));
+                        if recon {
+                            let (cn, kp) = kappa(cy, vy, gm).unwrap_or((cy, 0.0));
+                            let r = lim.get(&(cy, i)).copied().unwrap_or(0.0);
+                            msub_k.push((cn as u32, (m * g * kp * r / w) as f32));
+                        }
                     }
                     msub_start.push(msub.len() as u32);
                     scat.entry(c).or_default().push((o, (9 * nk + t) as u32, w));
@@ -644,6 +810,10 @@ pub fn prepare(tris: &[Tri], dims: [usize; 3], wrap: [bool; 3], ghost: bool) -> 
             l
         })
         .sum();
+    // Cases des différences f*(y') − f*(y) de la reconstruction, après les
+    // cibles du miroir.
+    let mut rec: Vec<(u32, u32, u32)> = Vec::new();
+    let rec_slot = msub_start.len().saturating_sub(1) as u32;
     let mut wall_cells = Vec::new();
     let mut recv_a = Vec::new();
     let mut recv_start = vec![0u32];
@@ -681,6 +851,19 @@ pub fn prepare(tris: &[Tri], dims: [usize; 3], wrap: [bool; 3], ghost: bool) -> 
             }
             a_row[i - 1] = (t / d) as f32;
             rows[i - 1] = ents.iter().map(|e| (e.0, (e.1 / d) as f32)).collect();
+            // Reconstruction : part transmise de y prise au centre de ce qui
+            // n'a frappé aucun surfel, pente −Σ M κ des parts rassemblées.
+            if recon && t > 1e-9 {
+                if let Some(yc) = cell_of([x - ci[0], y - ci[1], z - ci[2]]) {
+                    if let (Some(&a), Some(&(_, _, cn, _))) = (acc.get(&(yc, i)), info.get(&yc)) {
+                        if a != 0.0 {
+                            let r = rec.len() as u32;
+                            rec.push((yc as u32, cn as u32, i as u32));
+                            rows[i - 1].push((9 * nk as u32 + rec_slot + r, (-a / d) as f32));
+                        }
+                    }
+                }
+            }
         }
         if plain {
             continue;
@@ -761,6 +944,9 @@ pub fn prepare(tris: &[Tri], dims: [usize; 3], wrap: [bool; 3], ghost: bool) -> 
         mt_start,
         msub_start,
         msub,
+        gath_k,
+        msub_k,
+        rec,
         stats,
     }
 }
@@ -777,6 +963,9 @@ impl SurfelSetup {
             return slot / 9;
         }
         let t = (slot - 9 * ns) as u32;
+        if t as usize >= self.msub_start.len().saturating_sub(1) {
+            return usize::MAX;
+        }
         // Dernière paire dont le début des cibles est ≤ t.
         self.mt_start.partition_point(|&v| v <= t).saturating_sub(1) / 9
     }
@@ -788,6 +977,9 @@ impl SurfelSetup {
                 let (e0, e1) = (self.recv_start[18 * r + k] as usize, self.recv_start[18 * r + k + 1] as usize);
                 for &(slot, w) in &self.recv[e0..e1] {
                     let s = self.slot_surfel(slot as usize);
+                    if s == usize::MAX {
+                        continue;
+                    }
                     let (b, bw, bl) = best[s];
                     let l = law[r];
                     // Une maille de la loi de paroi l'emporte toujours.
@@ -807,6 +999,7 @@ impl SurfelSetup {
             + self.area.len() * (8 * 16 + 16 + 12 * 4)
             + 4 * (self.probe_start.len() + 3 * self.probe.len())
             + 4 * (self.mt_start.len() + 2 * self.msub_start.len() + 2 * self.msub.len())
+            + 8 * (self.gath_k.len() + self.msub_k.len()) + 12 * self.rec.len()
     }
 }
 

@@ -1149,6 +1149,9 @@ impl Tab3D {
                 ui.selectable_value(&mut s.surfels, 2, "surfels + miroir").on_hover_text(
                     "Surfels avec rebond miroir : un tiers de perte d'arrêt en moins, préparation 2,3 fois plus longue, instable sans modèle de turbulence à grand Reynolds",
                 );
+                ui.selectable_value(&mut s.surfels, 3, "surfels + reconstruction").on_hover_text(
+                    "Surfels, rebond miroir et populations des voxels coupés reconstruites linéairement : sphère Re = 100 à 1 % de la valeur convergée dès 8 mailles par diamètre (liens : 9 %), perte d'arrêt moitié moindre ; aile 4° : Cx 0,039 (couche limite turbulente encore trop épaisse) ; pas 12 % plus long que les surfels",
+                );
             });
         });
         if s.surfels > 0 {
@@ -1640,6 +1643,10 @@ impl Tab3D {
                         (
                             "surfels + miroir",
                             "surfels dont le rebond renvoie chaque particule là où la paroi la réfléchit : un tiers de perte d'arrêt en moins, préparation 2,3 fois plus longue, instable sans modèle de turbulence à grand Reynolds",
+                        ),
+                        (
+                            "surfels + reconstruction",
+                            "surfels + miroir, et chaque part d'un voxel coupé (rassemblée, rebondie ou transmise) prise au centre de son volume sur un profil linéaire le long de la normale, masse toujours exacte : le plus juste en laminaire (sphère Re = 100 à 1 % dès 8 mailles par diamètre, liens 9 %), perte d'arrêt de l'aile moitié moindre ; en turbulent la couche limite reste trop épaisse (aile 4° : Cx 0,039 contre 0,016 ; plaque : δ* deux fois celui des liens)",
                         ),
                     ] {
                         ui.label(RichText::new(k).monospace().strong());
