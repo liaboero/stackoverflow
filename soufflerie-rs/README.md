@@ -4130,6 +4130,40 @@ glissement du rebond (iMEM, Asmuth et al., *Phys. Fluids* 33, 105111,
 2021 ; Ponsin et Lozano, *Phys. Fluids* 37, 095101, 2025) ne traitent que
 des parois planes alignées sur la grille.
 
+*Relèvement du frottement après la bulle : le plancher du glissement*
+(novembre 2026, après la correction de la paroi mobile, voir « Paroi
+mobile : masse volumique du nœud »). Le frottement de l'échange suit la
+loi décalé de −0,0019 juste après le recollement (6,5 h), −0,0011 à 10 h ;
+la loi seule change de signe à 6,4 h. L'écart est celui du plancher u_s ≥
+u_h − pente · h. Derrière le recollement, la nouvelle couche interne a,
+entre le nœud et h, un profil bien plus raide que la pente de la loi
+d'équilibre ; le plancher fait alors glisser la paroi plus vite que le
+nœud et retranche ce surplus du frottement transmis. Le bilan du premier
+rang (inertie − pression) le mesure : c'est la même quantité. Marche n =
+16, amont 80 h :
+
+| Variante | Mode rang 2 | Re_θ / H | x_r/h (1er nœud / frottement) | Cf 10 h / 20 h (échange) |
+| --- | --- | --- | --- | --- |
+| Défaut | 0,087 | 4 894 / 1,23 | 6,32 / 10,51 | −0,0002 / 0,0012 |
+| Sans plancher (`--essai 4194304`) | 0,0015 | 5 373 / 1,27 | 6,53 / **8,49** | 0,0004 / 0,0016 |
+| Plancher si β ≤ 1 (`SOUFFLERIE_PLANCHER=beta`) | 0,100 | 4 675 / 1,20 | 6,37 / 10,24 | −0,0001 / 0,0013 |
+| Plancher borné par le nœud (patch) | 0,140 | 4 845 / 1,21 | 6,46 / 10,82 | −0,0004 / 0,0013 |
+| Mesure | — | 5 000 / ≈ 1,3 | 6,26 | ≈ 0,001 / 0,002 |
+
+Sans plancher, tout va dans le sens de la mesure : recollement du
+frottement 2 h plus tôt, Cf aval proche, mode pair-impair éteint, couche
+amont à Re_θ 5 373. Mais sans plancher l'aile à 4° et la plaque se
+dégradent (Cx +53 % ; plaque θ 0,244, échange / loi 0,00519 / 0,00477) :
+le plancher reste indispensable où la couche limite tient dans h. Le
+critère β n'aide pas la marche : au-delà du maximum de pression (9 h),
+le gradient redevient favorable et le plancher revient, alors que la
+couche interne y reste résolue (h = 1/8 de marche). Il manque un critère
+de résolution qui distingue la couche limite résolue au-dessus du nœud
+(marche, bord de fuite du ×32) de celle qui tient dans h (plaque, aile à
+64 mailles). Le rapport de h à l'épaisseur de couche limite locale
+serait le bon, mais il demande δ, que la passe de paroi ne connaît pas.
+Aucun changement par défaut.
+
 **Vitesse du réseau et fortes incidences.** La couche ×16 à 17° (et la ×32
 à 16°) divergeait. Ce n'est pas le transport de ν̃ (diffusion à centre
 implicite essayée : diverge aussi), c'est le nombre de Mach du réseau : à
