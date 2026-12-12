@@ -243,7 +243,7 @@ simple, 1,175 en demi.
 | `plain` | masque d'un bit des mailles fluides ordinaires | 1 bit |
 | ν̃, ou k et ε par paires, plus ν_t filtré en VLES | modèle de turbulence | k-ε : 8 octets de plus que SA ; VLES : 4 de plus |
 | `qa`, `ca` | 18 fractions de Bouzidi et 18 normales codées (octaèdre) par maille pariétale | 144 octets par maille pariétale |
-| `utau` | u_τ, vitesse de glissement (3), vitesse de transpiration, ν de la couche pariétale | 24 octets par maille pariétale |
+| `utau` | u_τ, vitesse de glissement (3), vitesse de transpiration, ν de la couche pariétale, moyennes relaxées de la loi, état du relevé de δ | 68 octets par maille pariétale |
 | `force` | échange de quantité de mouvement par maille pariétale | 16 octets |
 
 Ordre de grandeur, toutes grilles : ≈ 100 octets par maille en

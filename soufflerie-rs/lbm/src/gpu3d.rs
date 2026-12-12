@@ -957,19 +957,19 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
 }
 ";
 
-/// Passe de la loi de paroi ; `SOUFFLERIE_PLANCHER` (essai) : plancher du
-/// glissement seulement où β ≤ 1 (`beta`), ou seulement où la couche limite
-/// n'est pas résolue au-dessus de h, h ≥ 0,2 δ₉₉ (`delta` ; `delta01` :
-/// h ≥ 0,1 δ₉₉, contrôle de sensibilité).
+/// Passe de la loi de paroi. Plancher du glissement seulement où la couche
+/// limite n'est pas résolue au-dessus de h, h ≥ 0,2 δ₉₉ (défaut, `delta`).
+/// `SOUFFLERIE_PLANCHER` : `partout` (ancien défaut), `beta` (où β ≤ 1),
+/// `delta01` (h ≥ 0,1 δ₉₉, contrôle de sensibilité).
 fn wall3_wgsl() -> String {
     // SOUFFLERIE_DELTA_PAS (diagnostic) : pas entre deux recherches de δ.
     let pas: u32 = std::env::var("SOUFFLERIE_DELTA_PAS").ok().and_then(|v| v.parse().ok()).unwrap_or(16).max(1);
     let w = WALL3_WGSL.replace("const DELTA_PAS = 16.0;", &format!("const DELTA_PAS = {pas}.0;"));
     match std::env::var("SOUFFLERIE_PLANCHER").as_deref() {
         Ok("beta") => w.replace("const PLANCHER_BETA = false;", "const PLANCHER_BETA = true;"),
-        Ok("delta") => w.replace("const PLANCHER_DELTA = false;", "const PLANCHER_DELTA = true;"),
+        Ok("partout") => w,
         Ok("delta01") => w.replace("const PLANCHER_DELTA = false;", "const PLANCHER_DELTA = true;").replace("const H_INTERNE = 0.2;", "const H_INTERNE = 0.1;"),
-        _ => w,
+        _ => w.replace("const PLANCHER_DELTA = false;", "const PLANCHER_DELTA = true;"),
     }
 }
 
@@ -1246,7 +1246,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
       // au-delà, le gradient de pression change la contrainte de plus que le
       // frottement entre la paroi et h).
       let beta_ok = !PLANCHER_BETA || pgb * yw <= ut2 * ut2;
-      // Essai `SOUFFLERIE_PLANCHER=delta` : pas de plancher là où la couche
+      // Défaut (sauf `SOUFFLERIE_PLANCHER=partout`) : pas de plancher là où la couche
       // limite est résolue au-dessus de h (voir `resolue`).
       var delta_ok = true;
       if (PLANCHER_DELTA) {
@@ -7592,7 +7592,7 @@ impl Gpu3D {
                 None => self,
             };
             let mac = g.macros();
-            let mut lire = |b: &wgpu::Buffer| {
+            let lire = |b: &wgpu::Buffer| {
                 let size = 16 * g.wall_count as u64;
                 let st = g.device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("carte_cl"),

@@ -2582,8 +2582,11 @@ décrochage. Coût : deux relevés interpolés de plus par maille pariétale
 dans la passe de la loi de paroi, quand l'option est active (rien sinon :
 constante de compilation).
 
-**Plancher selon l'épaisseur locale de couche limite** (option
-`SOUFFLERIE_PLANCHER=delta`, désactivée par défaut). L'idée de départ, ne
+**Plancher selon l'épaisseur locale de couche limite** (défaut ;
+`SOUFFLERIE_PLANCHER=partout` : ancien défaut, plancher partout). Dans
+cette section et les tableaux, « défaut » désigne l'ancien, et `delta` le
+nouveau. Les résultats des autres sections datent de l'ancien défaut ; il
+change la marche, les autres cas restent au tirage près. L'idée de départ, ne
 garder le plancher que là où la couche limite tient dans h, est
 **fausse** telle quelle. Carte δ/h sur le champ calculé par défaut
 (`CARTE_CL=fichier`, `Gpu3D::carte_cl` : huit relevés, profils le long de
@@ -4294,7 +4297,7 @@ de résolution qui distingue la couche limite résolue au-dessus du nœud
 (marche, bord de fuite du ×32) de celle qui tient dans h (plaque, aile à
 64 mailles). Le rapport de h à l'épaisseur de couche limite locale
 serait le bon, mais il demande δ, que la passe de paroi ne connaît pas.
-Fait depuis (`SOUFFLERIE_PLANCHER=delta`, plancher seulement si h ≥ 0,2 δ,
+Fait depuis, par défaut (plancher seulement si h ≥ 0,2 δ,
 voir « Plancher selon l'épaisseur locale de couche limite ») : x_r
 frottement 8,50 h, Cf 20 h 0,0016, attaché inchangé.
 
@@ -5629,11 +5632,11 @@ groupées sur le warp), 1,86 → 2,00 ms. Plus lents tous deux : la passe est
 limitée par la latence et la divergence de ses branches, non par les octets
 des liens.
 
-### Plancher selon l'épaisseur de couche limite (`SOUFFLERIE_PLANCHER=delta`)
+### Plancher selon l'épaisseur de couche limite (défaut)
 
 Mémoire : 4 octets de plus par maille pariétale (tampon de la loi, 64 à 68
-octets), toujours alloués. Sans l'option, rien de plus au calcul
-(constante de compilation). Avec : passe de la loi de paroi 0,017 / 0,022
+octets), toujours alloués. Avec `SOUFFLERIE_PLANCHER=partout`, rien de plus
+au calcul (constante de compilation). Par défaut : passe de la loi de paroi 0,017 / 0,022
 / 0,067 → 0,028 / 0,028 / 0,073 ms (veine / ×2 / ×4, aile 4°, 64 mailles,
 `AILE_PROFIL=800`, deux passages alternés), soit +0,05 ms par pas de la
 veine (≈ 0,6 %). La recherche de δ se fait tous les 16 pas, pour toutes

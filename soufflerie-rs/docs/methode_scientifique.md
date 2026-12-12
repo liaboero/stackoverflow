@@ -314,7 +314,10 @@ dans une passe propre (`wall3d`) sur le champ du pas précédent :
 
    borne supérieure au nœud (profil monotone ; arrête un nœud qui
    s'emballe) et plancher ancré à $h$ (un nœud posé sur la paroi ne peut
-   pas dériver vers zéro). Le premier nœud reçoit la viscosité $\nu_w$
+   pas dériver vers zéro). Ce plancher ne vaut que là où la couche limite
+   n'est pas résolue au-dessus de $h$ : il est retiré où
+   $h < 0{,}2\,\delta_{99}$ (borne de la couche interne, $\delta_{99}$ local
+   de Griffin, Fu et Moin 2021). Le premier nœud reçoit la viscosité $\nu_w$
    dans sa collision et $\tilde\nu = \kappa u_\tau h$. La vitesse extrapolée à
    la paroi ne dépend plus de la place du nœud dans la maille, et la
    contrainte transmise est $\tau_p$ partout.
