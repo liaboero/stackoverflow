@@ -700,6 +700,7 @@ fn main() {
     let bl: Vec<String> = bx.iter().zip(MARGES).filter(|(b, _)| b[2] > 0.0).map(|(b, m)| format!("{m}: {:.4}/{:.5}", b[1] / b[2], b[0] / b[2])).collect();
     println!("  échange (tranche centrale) Cz/Cx {:.4}/{:.5}", ex[1] / nrel as f64, ex[0] / nrel as f64);
     println!("  bilan (marge en cordes : Cz/Cx) {}", bl.join(" · "));
+    sim.carte_cl((0.25 * spt) as usize, &ramp);
     let f = sim.take_forces();
     let nn = cm_n.max(1) as f64;
     let (mac, ..) = sim.finest_macros();

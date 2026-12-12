@@ -2582,6 +2582,81 @@ décrochage. Coût : deux relevés interpolés de plus par maille pariétale
 dans la passe de la loi de paroi, quand l'option est active (rien sinon :
 constante de compilation).
 
+**Plancher selon l'épaisseur locale de couche limite** (option
+`SOUFFLERIE_PLANCHER=delta`, désactivée par défaut). L'idée de départ, ne
+garder le plancher que là où la couche limite tient dans h, est
+**fausse** telle quelle. Carte δ/h sur le champ calculé par défaut
+(`CARTE_CL=fichier`, `Gpu3D::carte_cl` : huit relevés, profils le long de
+la normale ; δ₉₉ de Griffin, Fu et Moin 2021, u = 0,99 U_I, où la vitesse
+non visqueuse U_I vient par Bernoulli de la pression totale maximale de
+la normale et de la pression locale ; elle ne demande ni vitesse amont ni
+gradient nul) :
+
+| Cas (défaut) | δ₉₉ / h | Plancher actif | Excès de glissement / U |
+| --- | --- | --- | --- |
+| Plaque 64, 0,1 à 0,9 L | 1,25 à 1,8 | jamais (bouts elliptiques seuls) | 0 |
+| Aile 4°, 64 mailles, x/c 0,3 à 1 | 1,5 à 2,7 | 70 à 100 % | 0,001 à 0,010 |
+| Aile 17°, 64 mailles, x/c 0,05 à 0,9 | 1,4 à 4,4 | 100 % | 0,008 à 0,043 |
+| Aile 17°, 128 mailles, x/c 0,02 à 1 | 1,4 à 6,6 | 83 à 100 % | 0,007 à 0,052 |
+| Marche, 6 à 12 h | 15 à 17 | 98 à 100 % | 0,034 à 0,009 |
+
+δ dépasse h presque partout, aile à 4° et plaque comprises : « seulement
+si δ ≤ h » serait « sans plancher » (aile 4° Cx +53 %). Mais δ/h sépare
+les cas : moins de 3 là où le plancher est utile, plus de 15 derrière la
+marche. La borne est celle de la couche interne, où vaut la loi de paroi :
+h < 0,2 δ (Larsson et al. 2016 ; Pope, 0,1 à 0,2 δ). Au-dessus, la couche
+limite est résolue, le premier nœud porte sa propre vitesse et le
+plancher ne fait que le pousser. Sur GPU (`resolue`, passe de la loi de
+paroi) : δ > 5 h si u(5h) < 0,99 U_I(5h) ; la pression totale maximale
+est cherchée en s'éloignant, pas croissant de 25 %, jusqu'à ce que ce
+soit acquis (elle ne peut que croître), au bord de la grille ou à une
+autre paroi. Relevé impossible : plancher gardé.
+
+| Cas | Défaut | `beta` | `delta` | Référence |
+| --- | --- | --- | --- | --- |
+| Marche : x_r/h (1er nœud / frottement) | 6,32 / 10,51 | 6,37 / 10,24 | 6,53 / **8,50** | 6,26 |
+| Marche : Cf 10 h / 20 h | −0,0002 / 0,0012 | −0,0001 / 0,0013 | 0,0004 / 0,0016 | ≈ 0,001 / 0,002 |
+| Marche : Re_θ / H, mode rang 2 | 4 894 / 1,23, 0,087 | 4 675 / 1,20, 0,100 | 5 353 / 1,27, 0,058 | 5 000 / ≈ 1,3 |
+| Plaque : échange / loi, θ à 0,6 L | 0,00454 / 0,00401, 0,212 | 0,00462 / 0,00408, 0,211 | 0,00454 / 0,00401, 0,221 | 0,00389, 0,097 |
+| Aile 4°, 64 : Cz / Cx | 0,454 / 0,0182 | 0,448 / 0,0203 | 0,451 / 0,0178 | 0,43–0,44 / 0,008 |
+| Aile 16°, 64 : Cz | 1,553 | 1,491 | 1,556 | 1,57–1,58 |
+| Aile 17° : Cz, 64 / 128 / ×32 | 1,611 / 1,620 / 1,624 | 1,503 / 1,491 / — | 1,605 / 1,614 / 1,619 | 1,61–1,63 |
+| Aile 18° : Cz, 64 / 128 | 1,518 / 1,508 | 1,411 / 1,378 | 1,515 / 1,498 | 1,0–1,2 |
+| Aile 19° : Cz, 64 / ×32 | 1,432 / 1,627 | 1,199 / — | 1,431 / 1,622 | — |
+| Aile 20°, 64 : Cz | 1,422 | 0,922 | 1,423 | — |
+| Ahmed 25°, L = 64 : Cx boîte ±0,1 L, profils | 0,409, 0,130 | 0,407, **0,245** | 0,411, 0,132 | 0,30 |
+| Ahmed 35°, L = 64 : Cx boîte ±0,1 L, profils | 0,403, 0,089 | 0,410, 0,093 | 0,404, 0,090 | 0,26 |
+
+(`delta` : code final pour la plaque, la marche et l'aile 64 à 4, 17 et
+18° ; même critère, relevé de δ à chaque pas ou étalé entre les mailles,
+pour les autres : mêmes résultats au tirage près là où les deux existent.)
+
+- *Marche* : la moitié du retard du frottement disparaît (10,5 → 8,5 h) et
+  le Cf aval se rapproche de la mesure, comme sans plancher, mais sans
+  toucher à l'attaché. Le mode pair-impair baisse (rang 2 : 0 à 0,06 selon
+  l'étalement du relevé de δ, contre 0,09). Les 2,2 h restantes ne
+  viennent pas du plancher : sans lui, 8,49 h aussi.
+- *Attaché et Ahmed* : inchangés au tirage près (aile 4° Cx −2 %).
+- *Décrochage : inchangé*, sans reflux. Le critère agit là où il doit,
+  au-delà de x/c ≈ 0,8 à 17° (128 mailles) comme à 19° (64). Mais la
+  portance se joue en amont : derrière le pic d'aspiration, x/c 0,05 à
+  0,3, δ/h ne vaut que 1,4 à 2,5 et le plancher y pousse le plus (excès
+  0,03 à 0,08 U). C'est ce que `beta` retire, et ce qui fait décrocher.
+- *Sensibilité* : h < 0,1 δ (`delta01`) donne le même résultat (marche
+  8,44 h, aile 18° 1,520). Relevé de δ tous les N pas : 8,50 / 8,45 /
+  8,48 h à N = 1 / 16 / 64 (`SOUFFLERIE_DELTA_PAS`, 16 par défaut).
+- `beta` et `delta` ensemble n'ont pas de sens : retirer le plancher si
+  l'un des deux le demande redonne la dégradation de `beta` en attaché,
+  s'il faut les deux, la marche reperd son gain après 9 h (gradient
+  favorable).
+
+Deux réserves sur les sections précédentes. `beta` double l'écart des
+profils d'Ahmed à 25° (0,130 → 0,245, la lunette se décharge à tort : C_S
+0,134 → 0,114). Et la baisse de Cz après 17° n'est pas acquise en
+raffinant : avec la couche ×32, 19° donne 1,62 à 1,63 dans les deux cas
+(10 cordes, ± 0,025, bande raffinée d'un quart de corde), contre 1,43 à
+64 mailles. Cz max est convergé, la chute ne l'est pas.
+
 ### Programmes de diagnostic
 
 Les essais décrits dans ce document se refont avec les programmes de
@@ -4219,7 +4294,9 @@ de résolution qui distingue la couche limite résolue au-dessus du nœud
 (marche, bord de fuite du ×32) de celle qui tient dans h (plaque, aile à
 64 mailles). Le rapport de h à l'épaisseur de couche limite locale
 serait le bon, mais il demande δ, que la passe de paroi ne connaît pas.
-Aucun changement par défaut.
+Fait depuis (`SOUFFLERIE_PLANCHER=delta`, plancher seulement si h ≥ 0,2 δ,
+voir « Plancher selon l'épaisseur locale de couche limite ») : x_r
+frottement 8,50 h, Cf 20 h 0,0016, attaché inchangé.
 
 **Vitesse du réseau et fortes incidences.** La couche ×16 à 17° (et la ×32
 à 16°) divergeait. Ce n'est pas le transport de ν̃ (diffusion à centre
@@ -5551,3 +5628,16 @@ d'`ar4c3` 1,84 → 2,44 ms ; tableau transposé (lien puis maille, lectures
 groupées sur le warp), 1,86 → 2,00 ms. Plus lents tous deux : la passe est
 limitée par la latence et la divergence de ses branches, non par les octets
 des liens.
+
+### Plancher selon l'épaisseur de couche limite (`SOUFFLERIE_PLANCHER=delta`)
+
+Mémoire : 4 octets de plus par maille pariétale (tampon de la loi, 64 à 68
+octets), toujours alloués. Sans l'option, rien de plus au calcul
+(constante de compilation). Avec : passe de la loi de paroi 0,017 / 0,022
+/ 0,067 → 0,028 / 0,028 / 0,073 ms (veine / ×2 / ×4, aile 4°, 64 mailles,
+`AILE_PROFIL=800`, deux passages alternés), soit +0,05 ms par pas de la
+veine (≈ 0,6 %). La recherche de δ se fait tous les 16 pas, pour toutes
+les mailles au même pas : la passe dure autant que sa recherche la plus
+longue. À chaque pas : 0,108 ms au lieu de 0,02 pour la veine (≈ 7 % du
+pas) ; étalée entre les mailles ou les groupes, 0,077 ms. `CARTE_CL` :
+diagnostic en fin de calcul seulement.

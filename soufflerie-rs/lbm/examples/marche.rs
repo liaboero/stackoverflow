@@ -177,6 +177,7 @@ fn main() {
         }
     }
     let wf = sim.take_wall_forces();
+    sim.carte_cl(chunk, &ramp);
     // Mode pair-impair en x des premiers rangs (paroi à q ≈ ½ sous loi de
     // paroi) : |u − moyenne des deux voisines|/U, état final.
     {

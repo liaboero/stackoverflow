@@ -150,6 +150,7 @@ fn main() {
         // sur la partie plane de l'extrados, 0,3 à 0,7 L, rapporté à ½ρU².
         sim.run((0.5 * spt) as usize, &ramp);
         let wf = sim.take_wall_forces();
+        sim.carte_cl((0.25 * spt) as usize, &ramp);
         let fx_top: f64 = wf
             .pos
             .iter()
