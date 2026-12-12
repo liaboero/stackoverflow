@@ -346,7 +346,7 @@ impl LevelSurfels {
     /// volume fluide (0 : voxel entièrement solide).
     /// Dispersion « miroir » du surfel `s`, paire `p` (`mirror_overlaps`) :
     /// (voxel rassemblé y, voxel d'arrivée x, volume).
-    pub fn mirror(&self, s: usize, p: usize) -> Vec<([i32; 3], [i32; 3], f64)> {
+    pub fn mirror(&self, s: usize, p: usize) -> Vec<([i32; 3], [i32; 3], f64, P)> {
         let f = &self.surfels[s];
         let (c1, c2) = (cvec(2 * p + 1), cvec(2 * p + 2));
         let c = if dot(c1, f.normal) > 0.0 { c1 } else { c2 };
@@ -455,6 +455,38 @@ fn volume(faces: &Poly3) -> f64 {
             dot(sub(f[0], g), a).abs() / 3.0
         })
         .sum()
+}
+
+/// Volume et centre de gravité d'un polyèdre convexe (pyramides depuis un
+/// point intérieur : centre de chacune à ¾ du sommet vers le centre de sa base).
+fn volume_centroid(faces: &Poly3) -> (f64, P) {
+    let (mut g, mut n) = ([0.0; 3], 0.0);
+    for f in faces {
+        for &p in f {
+            g = add(g, p);
+            n += 1.0;
+        }
+    }
+    if n == 0.0 {
+        return (0.0, [0.0; 3]);
+    }
+    let g = scale(g, 1.0 / n);
+    let (mut v, mut m) = (0.0, [0.0; 3]);
+    for f in faces.iter().filter(|f| f.len() >= 3) {
+        let (a, b) = area_centroid(f);
+        let pv = dot(sub(f[0], g), a).abs() / 3.0;
+        v += pv;
+        m = add(m, scale(add(g, scale(sub(b, g), 0.75)), pv));
+    }
+    if v > 0.0 { (v, scale(m, 1.0 / v)) } else { (0.0, g) }
+}
+
+/// Centre de gravité de la partie fluide d'un voxel (centre `node`) coupé
+/// par le plan n·x = d (n vers le fluide) : partie n·x ≥ d du cube. Rend
+/// (volume, centre) ; volume nul : centre = nœud.
+pub fn planar_fluid_centroid(node: P, n: P, d: f64) -> (f64, P) {
+    let f = clip_safe(unit_box(node), scale(n, -1.0), -d);
+    if f.len() < 4 { (0.0, node) } else { volume_centroid(&f) }
 }
 
 /// Parts du parallélépipède {x + t c : x ∈ polygone, t ∈ [0, 1]} dans les
@@ -574,7 +606,7 @@ fn clip_safe(faces: Poly3, n: P, d: f64) -> Poly3 {
     }
 }
 
-pub fn mirror_overlaps(poly: &[P], n: P, c: P, parts: &[Overlap]) -> Vec<([i32; 3], [i32; 3], f64)> {
+pub fn mirror_overlaps(poly: &[P], n: P, c: P, parts: &[Overlap]) -> Vec<([i32; 3], [i32; 3], f64, P)> {
     let h = dot(c, n);
     if h <= 0.0 || parts.is_empty() {
         return Vec::new();
@@ -616,9 +648,9 @@ pub fn mirror_overlaps(poly: &[P], n: P, c: P, parts: &[Overlap]) -> Vec<([i32; 
                     break;
                 }
             }
-            let v = if f.len() < 4 { 0.0 } else { volume(&f) };
+            let (v, g) = if f.len() < 4 { (0.0, [0.0; 3]) } else { volume_centroid(&f) };
             if v > 1e-13 {
-                out.push((py.voxel, px.voxel, v));
+                out.push((py.voxel, px.voxel, v, g));
             }
         }
     }
@@ -814,6 +846,14 @@ mod tests {
     /// la moitié haute du parallélépipède (voxel k0 + 1) et inversement ;
     /// direction oblique : sommes par y et par x égales aux parts.
     #[test]
+    fn centre_partie_fluide() {
+        let (v, g) = planar_fluid_centroid([0.0; 3], [0.0, 0.0, 1.0], 0.1);
+        assert!((v - 0.4).abs() < 1e-12 && (g[2] - 0.3).abs() < 1e-12 && g[0].abs() < 1e-12, "{v} {g:?}");
+        let (v, g) = planar_fluid_centroid([0.0; 3], [0.0, 0.0, 1.0], -0.7);
+        assert!((v - 1.0).abs() < 1e-12 && g[2].abs() < 1e-12, "{v} {g:?}");
+    }
+
+    #[test]
     fn miroir_paroi_plane() {
         for &zw in &[0.0, 0.2, -0.35] {
             let poly = vec![[-0.5, -0.5, zw], [0.5, -0.5, zw], [0.5, 0.5, zw], [-0.5, 0.5, zw]];
@@ -830,6 +870,9 @@ mod tests {
                     // y = k0 + 1 (z = 1) → x = k0 (z = 0) : volume ½.
                     let v: f64 = m.iter().filter(|e| e.0[2] == 1 && e.1[2] == 0).map(|e| e.2).sum();
                     assert!((v - 0.5).abs() < 1e-10, "{m:?}");
+                    // Points de y = 1 envoyés en x = 0 : hauteurs ½ à 1 (centre z = ¾).
+                    let e = m.iter().find(|e| e.0[2] == 1 && e.1[2] == 0).unwrap();
+                    assert!((e.3[2] - 0.75).abs() < 1e-10, "{e:?}");
                 }
             }
         }

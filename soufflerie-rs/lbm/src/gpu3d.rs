@@ -2355,8 +2355,10 @@ pub fn surfels_o2() -> bool {
 /// corps, et Γᵒᵘᵗ/P (populations décalées de leur poids) pour la propagation
 /// des mailles réceptrices. Tampon `force` : effort du surfel s en s, puis
 /// Γᵒᵘᵗ/P de ses paires en 4 n + 12 s + p (cases flottantes).
-fn wgsl_surfel(fp16: bool, p16: bool, n: u32, o2: bool, ep: bool, mirror: Option<u32>) -> String {
-    let code = wgsl_surfel_base(fp16, p16, n, o2, mirror);
+/// `rk` : reconstruction linéaire (`surfel3d::recon_on`), nombres d'entrées
+/// de `msub`, de cibles du miroir et de cases de différences ; None sans.
+fn wgsl_surfel(fp16: bool, p16: bool, n: u32, o2: bool, ep: bool, mirror: Option<u32>, rk: Option<[u32; 3]>) -> String {
+    let code = wgsl_surfel_base(fp16, p16, n, o2, mirror, rk);
     if !ep {
         return code;
     }
@@ -2390,7 +2392,8 @@ fn pop(i: u32, c: u32) -> f32 {{
     )
 }
 
-fn wgsl_surfel_base(fp16: bool, p16: bool, n: u32, o2: bool, mirror: Option<u32>) -> String {
+fn wgsl_surfel_base(fp16: bool, p16: bool, n: u32, o2: bool, mirror: Option<u32>, rk: Option<[u32; 3]>) -> String {
+    let recon = rk.is_some();
     let half = if fp16 { 5 } else { 10 };
     let load = if p16 {
         "fn pop(i: u32, c: u32) -> f32 {
@@ -2434,7 +2437,7 @@ fn wgsl_surfel_base(fp16: bool, p16: bool, n: u32, o2: bool, mirror: Option<u32>
     var sum = 0.0;
     let e1 = gst[9u * s + {p1}u];
     for (var e = gst[9u * s + {p}u]; e < e1; e++) {{
-      sum += bitcast<f32>(gat[2u * e + 1u]) * (pop(ii, gat[2u * e]) + {w});
+      sum += bitcast<f32>(gat[2u * e + 1u]) * (pop(ii, gat[2u * e]) + {w});{gk}
     }}
     gin[{p}] = sum;
     iin[{p}] = ii;
@@ -2446,6 +2449,14 @@ fn wgsl_surfel_base(fp16: bool, p16: bool, n: u32, o2: bool, mirror: Option<u32>
   }}
 ",
             p1 = p + 1,
+            gk = if recon {
+                "
+      // Reconstruction : pente des parts rassemblées, M κ (f*(y') − f*(y)).
+      let kk = 2u * (GATN + SUBN + e);
+      sum += bitcast<f32>(gat[kk + 1u]) * (pop(ii, gat[kk]) - pop(ii, gat[2u * e]));"
+            } else {
+                ""
+            },
         );
         let _ = write!(
             corr,
@@ -2475,13 +2486,21 @@ fn wgsl_surfel_base(fp16: bool, p16: bool, n: u32, o2: bool, mirror: Option<u32>
         var rb = 0.0;
         let q1 = gst[MSS + t + 1u];
         for (var q = gst[MSS + t]; q < q1; q++) {{
-          rb += bitcast<f32>(gat[2u * (GATN + q) + 1u]) * (pop(iin[{p}], gat[2u * (GATN + q)]) + {w});
+          rb += bitcast<f32>(gat[2u * (GATN + q) + 1u]) * (pop(iin[{p}], gat[2u * (GATN + q)]) + {w});{mk}
         }}
         let km = 16u * SURFN + t;
         force[km >> 2u][km & 3u] = rb + (gout[{p}] - gin[{p}]) * inv - {w};
       }}
 ",
-                    p1 = p + 1
+                    p1 = p + 1,
+                    mk = if recon {
+                        "
+          let kq = 2u * (2u * GATN + SUBN + q);
+          rb += bitcast<f32>(gat[kq + 1u]) * (pop(iin[{p}], gat[kq]) - pop(iin[{p}], gat[2u * (GATN + q)]));"
+                            .replace("{p}", &p.to_string())
+                    } else {
+                        String::new()
+                    }
                 ),
             },
             row = 5 + p / 4,
@@ -2541,6 +2560,7 @@ fn wgsl_surfel_base(fp16: bool, p16: bool, n: u32, o2: bool, mirror: Option<u32>
     let pt = if p16 { "u16" } else { "u32" };
     let sa_fns = SA_FNS;
     let (mst, mss, gatn) = (9 * n + 1, 2 * (9 * n + 1), mirror.unwrap_or(0));
+    let [subn, mtn, recn] = rk.unwrap_or([0; 3]);
     format!(
         "{en}{PARAMS_WGSL}
 @group(0) @binding(0) var<uniform> P: Params;
@@ -2565,13 +2585,26 @@ const SURFN = {n}u;
 const MST = {mst}u;
 const MSS = {mss}u;
 const GATN = {gatn}u;
+const SUBN = {subn}u;
+const MTN = {mtn}u;
+const RECN = {recn}u;
 {sa_fns}
 {load}
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) nwg: vec3<u32>) {{
   let s = gid.x + gid.y * nwg.x * 64u;
-  if (s >= SURFN) {{ return; }}
+  // Reconstruction : fils au-delà des surfels, différences f*(y') − f*(y)
+  // de la part transmise (cases après les cibles du miroir).
+  if (s >= SURFN) {{
+    let r = s - SURFN;
+    if (r < RECN) {{
+      let kr = 4u * (GATN + SUBN) + 3u * r;
+      let k = 16u * SURFN + MTN + r;
+      force[k >> 2u][k & 3u] = pop(gat[kr + 2u], gat[kr + 1u]) - pop(gat[kr + 2u], gat[kr]);
+    }}
+    return;
+  }}
   let g0 = sgeo[8u * s];
   let nrm = g0.xyz;
   let area = g0.w;
@@ -5768,7 +5801,7 @@ impl Gpu3D {
         // Surfels : un effort par surfel, puis Γᵒᵘᵗ/P (12 cases par surfel).
         let n_surf = surf.as_ref().map_or(0, |(st, _)| st.area.len());
         // Rebond miroir : une case de plus par cible.
-        let n_mt = surf.as_ref().map_or(0, |(st, _)| st.msub_start.len().saturating_sub(1));
+        let n_mt = surf.as_ref().map_or(0, |(st, _)| st.msub_start.len().saturating_sub(1) + st.rec.len());
         let fsize = if surf.is_some() { (16 * 4 * n_surf + 4 * n_mt).max(16) } else { (16 * wall_count).max(16) } as u64;
         let force = mk("force3d", fsize, st);
         let force_read = mk("force3d_read", if surf.is_some() { (16 * n_surf).max(16) as u64 } else { fsize }, wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST);
@@ -6035,6 +6068,11 @@ impl Gpu3D {
             let gst_buf = mk_init("surfel_gst", bytemuck::cast_slice(&gst));
             let mut gat: Vec<u32> = st.gath.iter().flat_map(|&(c, w)| [c, w.to_bits()]).collect();
             gat.extend(st.msub.iter().flat_map(|&(c, w)| [c, w.to_bits()]));
+            // Reconstruction : pentes du rassemblement et des sources, puis
+            // les cases de différences (y, y', direction).
+            gat.extend(st.gath_k.iter().flat_map(|&(c, w)| [c, w.to_bits()]));
+            gat.extend(st.msub_k.iter().flat_map(|&(c, w)| [c, w.to_bits()]));
+            gat.extend(st.rec.iter().flat_map(|&(a, b, i)| [a, b, i]));
             if gat.is_empty() {
                 gat.resize(2, 0);
             }
@@ -6063,7 +6101,15 @@ impl Gpu3D {
                     uniform(12, false, 16),
                 ],
             });
-            let pipe_s = pipe("surfel3d", &lay, wgsl_surfel(fp16, p16, ns_ as u32, surfels_o2(), ep, (!st.mt_start.is_empty()).then_some(st.gath.len() as u32)), true);
+            let pipe_s = pipe("surfel3d", &lay, wgsl_surfel(
+                    fp16,
+                    p16,
+                    ns_ as u32,
+                    surfels_o2(),
+                    ep,
+                    (!st.mt_start.is_empty()).then_some(st.gath.len() as u32),
+                    (!st.gath_k.is_empty()).then_some([st.msub.len() as u32, st.msub_start.len().saturating_sub(1) as u32, st.rec.len() as u32]),
+                ), true);
             let bind = (0..2)
                 .map(|s| {
                     device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -6087,7 +6133,7 @@ impl Gpu3D {
                     })
                 })
                 .collect();
-            let groups = (ns_ as u32).div_ceil(64).max(1);
+            let groups = ((ns_ + st.rec.len()) as u32).div_ceil(64).max(1);
             let dx = groups.min(65535);
             let mut vol = vec![0f32; st.wall_cells.len()];
             for (r, &c) in st.wall_cells.iter().enumerate() {
