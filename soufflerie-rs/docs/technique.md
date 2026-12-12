@@ -9,7 +9,7 @@ calcul sur GPU, stockage, mise en place, raffinement, interface, tests.
 > Les équations et la validation chiffrée sont dans la
 > [méthode scientifique](methode_scientifique.md). Les sections du
 > [README](../README.md) sont citées entre guillemets. État du code au
-> commit `aa75c67` (novembre 2026).
+> commit `873262e` (12 décembre 2026).
 
 **Sommaire**
 
@@ -78,7 +78,7 @@ flowchart LR
 
 | Module | Rôle |
 | --- | --- |
-| `gpu3d.rs` (≈ 7 200 lignes) | soufflerie 3D : `Gpu3D`, génération du WGSL, passes, efforts, coupes et rendu 3D |
+| `gpu3d.rs` (≈ 8 600 lignes) | soufflerie 3D : `Gpu3D`, génération du WGSL, passes, efforts, coupes et rendu 3D |
 | `refine3d.rs` | raffinement 3D : `Link3` (raccord parent–enfant), `Refinement`, ordonnancement des pas |
 | `raff_auto.rs`, `raff_paroi.rs` | plans de raffinement automatiques (`--raff-auto`) et par zones du critère β |
 | `bodies3d.rs` | maquettes 3D (`Body3D` : formes analytiques, maillages), voxelisation, distance à la paroi, corps d'Ahmed |
@@ -142,26 +142,28 @@ Une grille fait, à chaque pas, les passes suivantes (`refine3d::encode`) :
 
 | Passe | Mailles | Rôle |
 | --- | --- | --- |
-| loi de paroi (`wall3d`) | pariétales | sur le champ du pas précédent : relevé à h = 2 mailles, u_τ de Spalding (ou TBLE), glissement relaxé, ν de la couche pariétale |
+| loi de paroi (`wall3d`) | pariétales | sur le champ du pas précédent : relevé à h = 2 mailles, u_τ de Spalding (ou TBLE), glissement (moyenne relaxée et fluctuation de la loi), ν de la couche pariétale ; tous les 16 pas, recherche de δ₉₉ pour le plancher |
+| relevé des raccords (`pre_before`) | nœuds parents des fantômes | en place seulement : moments lus avant que le pas parent ne les écrase |
 | surfels (option) | surfels | rassemblement et réflexion |
 | collision | cœur (sans lien de paroi) | propagation « pull » et collision régularisée fusionnées |
 | collision pariétale | pariétales (liste `wcell`) | même collision, plus les liens de Bouzidi et l'échange de quantité de mouvement |
-| ν̃ (`sa3d`) ou k-ε (`ke3d`) | toutes | transport explicite du modèle de turbulence |
+| ν̃ (`sa3d`) ou k-ε (`ke3d`) | toutes | transport explicite du modèle de turbulence ; à moins de h de la paroi, ν̃ = κ u_τ y de la loi |
 
 puis, pour chaque grille fille, les **raccords** : tirage (moments des nœuds
 parents, interpolation, remplissage des fantômes), deux pas de la grille
 fille (récursivement), remplissage du second demi-pas, recopie vers la
-parente (§ 5).
+parente (§ 5). En place, la recopie se fait en deux fois : les mailles fluides
+après le premier pas fin, les autres après le second.
 
 ```mermaid
 flowchart TD
   subgraph G["un pas de la grille k"]
     direction LR
-    W["loi de paroi<br/>wall3d"] --> S["surfels<br/>(option)"] --> C["collision<br/>cœur"] --> CP["collision<br/>pariétale"] --> N["transport<br/>ν̃ ou k-ε"]
+    W["loi de paroi<br/>wall3d"] --> PB["relevé des<br/>raccords<br/>(en place)"] --> S["surfels<br/>(option)"] --> C["collision<br/>cœur"] --> CP["collision<br/>pariétale"] --> N["transport<br/>ν̃ ou k-ε"]
   end
   subgraph R["puis, pour chaque grille fille (chaque pas fin refait ce schéma)"]
     direction LR
-    T["tirage : moments<br/>des nœuds parents,<br/>fantômes à t"] --> P1["pas fin 1"] --> R2["fantômes<br/>à t + ½"] --> P2["pas fin 2"] --> RC["recopie<br/>fine → parente"]
+    T["tirage : moments<br/>des nœuds parents,<br/>fantômes à t"] --> P1["pas fin 1"] --> R2["fantômes<br/>à t + ½"] --> P2["pas fin 2"] --> RC["recopie<br/>fine → parente<br/>(en deux fois en place)"]
   end
   G --> R
 ```
@@ -201,11 +203,16 @@ annoncés. Profil `banc3d ar4c3 --profil 1` (« Vitesse de calcul 3D ») :
 | collision pariétale, couche ×16 (0,61 M) | ≈ 250 | 39 % |
 | raccords | — | faible |
 
+(Profil pris avant la propagation en place et les vitesses en demi-précision,
+qui ont réduit les octets par maille.)
+
 Collisions et transport (≈ 60 % du pas) sont limités par la mémoire : seule
 une baisse des octets les accélérerait. La marge est dans les raccords
 (≈ 34 %) et la collision pariétale (≈ 9 %), aux accès dispersés. Les
 optimisations faites et écartées, avec leurs gains mesurés, sont listées
-dans le README ; toutes sauf deux rendent des champs identiques au bit.
+dans le README. La plupart rendent des champs identiques au bit ; la collision
+par paires, la propagation en place et les vitesses en demi-précision ne
+changent que l'arrondi, et les efforts moyens restent dans leur dispersion.
 
 ## 3. Stockage
 
@@ -213,20 +220,34 @@ dans le README ; toutes sauf deux rendent des champs identiques au bit.
 
 Les populations sont rangées décalées de leur poids, $g_i = f_i - w_i$
 (meilleure précision relative près de l'équilibre), en **demi-précision**
-par défaut (`--fp32 1` : simple précision), avec deux jeux (lecture et
-écriture alternées d'un pas à l'autre). Deux rangements, choisis grille par
-grille :
+par défaut (`--fp32 1` : simple précision).
 
-- **grilles boîtes** : une population par case de 16 bits (`array<u16>`,
-  `enable wgpu_int16`, VK_KHR_16bit_storage), plan de N cases par
-  direction. Chaque population tirée d'un voisin est une lecture de
-  2 octets contiguë d'un fil à l'autre (−10 à −16 % sur la collision).
-  `SOUFFLERIE_U16=0` revient aux mots ;
-- **couches creuses** : deux populations par mot de 32 bits
-  (`pack2x16float`), directions appariées selon la rangée x d'où elles
-  sont tirées ((+x, −x), (+x+y, −x+y)…, constante `HS`) : le mot sert à deux
-  fils voisins. Les cases de 16 bits y étaient 12 % plus lentes.
-  `SOUFFLERIE_PAIRES=0` rend l'ordre des directions.
+**Propagation en place.** Un seul jeu de populations est en mémoire, selon
+*Esoteric Pull* (Lehmann 2022, *Computation* 10(6), après Geier et Schönherr
+2017). Les directions vont par paires opposées : à chaque pas, une maille lit
+une population dans sa propre case et l'autre chez sa voisine, puis écrit ses
+sortantes dans ces mêmes cases, selon la parité du pas. Aucune case n'est
+touchée par deux mailles dans un pas. `SOUFFLERIE_EP=0` revient à deux jeux
+(lecture et écriture alternées). Ce que le code ajoute au schéma publié :
+
+- *parois* : chaque lien est reconstruit (Bouzidi, paroi mobile) comme à deux
+  jeux ; les mailles pariétales et celles des faces de la veine gardent à part
+  leurs sortantes du pas précédent (≈ 72 octets par maille pariétale) ;
+- *raccords de grilles* : les moments de la grille parente sont relevés juste
+  avant son pas, et la recopie lit les populations fines entre les deux pas
+  fins (48 octets par nœud recopié).
+
+Gain : 844 Mo de moins sur `ar4c3` (24 M mailles, 3 836 → 2 992 Mo), durée
+inchangée. Sur la veine d'Ahmed, la collision reste environ 10 % plus lente
+qu'à deux jeux ; la cause n'est pas trouvée.
+
+**Rangement.** Une population par case de 16 bits (`array<u16>`, `enable
+wgpu_int16`, VK_KHR_16bit_storage), un plan de N cases par direction, sur les
+grilles boîtes comme sur les couches creuses. À deux jeux seulement, les
+couches creuses rangent deux populations par mot de 32 bits (`pack2x16float`),
+appariées selon la rangée x d'où elles sont tirées (constante `HS`,
+`SOUFFLERIE_PAIRES=0` rend l'ordre des directions) ; `SOUFFLERIE_U16=0` étend
+les mots aux grilles boîtes.
 
 La conversion utilise l'unité de conversion du GPU (`unpack2x16float`). Le
 même calcul en simple précision donne les mêmes Cp à 0,006 près sur TR-1208
@@ -237,7 +258,8 @@ simple, 1,175 en demi.
 
 | Tampon | Contenu | Taille |
 | --- | --- | --- |
-| populations | deux jeux de 19 valeurs de 16 bits | 76 à 80 octets par maille |
+| populations | un jeu de 19 valeurs de 16 bits (deux avec `SOUFFLERIE_EP=0`) | 40 octets par maille (80) |
+| sortantes gardées (en place) | 18 valeurs par maille pariétale, 5 par maille des faces de la veine | ≈ 72 octets par maille pariétale |
 | `macroBuf` | (u_x, u_y) et (u_z, ρ − 1) en flottants 16 bits (`vec4<f32>` avec `SOUFFLERIE_MACRO16=0`) | 8 octets par maille (16) |
 | `wall` | type de maille : fluide, solide (`0xffffffff`), fantôme (`0xfffffffe`), recouverte (`0xfffffffd`), ou rang pariétal | 4 octets |
 | `plain` | masque d'un bit des mailles fluides ordinaires | 1 bit |
@@ -246,10 +268,11 @@ simple, 1,175 en demi.
 | `utau` | u_τ, vitesse de glissement (3), vitesse de transpiration, ν de la couche pariétale, moyennes relaxées de la loi, état du relevé de δ | 68 octets par maille pariétale |
 | `force` | échange de quantité de mouvement par maille pariétale | 16 octets |
 
-Ordre de grandeur, toutes grilles : ≈ 100 octets par maille en
-demi-précision (`bytes_per_cell`). Limites pratiques sur 8 Go : 40 M
-mailles en demi-précision, 20 M en simple (le corps d'Ahmed à L = 136 fait
-43 M mailles et 5,7 Go).
+Ordre de grandeur, toutes grilles : environ 60 octets par maille en
+demi-précision, 8 de moins avec les vitesses en demi-précision (100 à deux
+jeux). La mise en place s'arrête au-delà de 4 Go de mailles (`max_cells`) :
+≈ 66 M mailles en demi-précision, 41 M en simple. Le corps d'Ahmed à L = 136
+(43 M mailles) tient dans 3,8 Go au lieu de 5,7.
 
 ### 3.3 Grilles creuses par blocs
 
@@ -308,8 +331,11 @@ flowchart LR
   1,5 L autour de la maquette. Pour les couches : distance par coques
   croissantes, bornée par celle du centre du bloc.
 - **Mailles d'arête vive** : liens touchant des faces à plus de 60° (ou
-  arêtes du maillage avec `--aretes maillage`) ; arêtes convexes franchies
-  avec `SOUFFLERIE_ARETE_CONVEXE`.
+  arêtes du maillage avec `--aretes maillage`). S'y ajoutent les mailles à
+  moins de h = 2 mailles d'une arête convexe de moins de 90° franchie par
+  l'écoulement, si son coude est concentré sur elle : les arêtes parallèles
+  voisines, à moins de h, tournent moins qu'elle en tout. Une surface courbe à
+  facettes n'est donc pas prise.
 - **Bord de fuite** : `te_snap` cale le point le plus en aval à 0,7 maille
   après un nœud de la veine.
 
@@ -326,8 +352,7 @@ active (à remplir depuis la parente) ; `band_deep` les mailles actives à
 plus de 2 MARGIN + 1 de toute fantôme (recopiées vers la parente).
 `nested_bands` impose $D_\text{parente} \ge D/2 + 2\,\text{MARGIN} + 3$.
 `--bande auto` choisit le nombre de couches d'après le plus petit rayon de
-bord d'attaque des coupes (au moins 2 mailles, au plus 4 couches) ; au-delà
-de 40 M mailles en tout, la mise en place s'arrête.
+bord d'attaque des coupes (au moins 2 mailles, au plus 4 couches).
 
 ### 4.3 Avancement (`lbm::progress`)
 
@@ -396,7 +421,9 @@ niveau de la paroi. `raff_paroi::zones` construit les zones du critère β
   pression extrapolée depuis ½ et 1 maille (`SOUFFLERIE_PWH="h1,h2"` les
   change), frottement de la loi à h, triangles découpés au-delà d'une maille.
 - **Boîtes** (`box_forces_vol`) : bilan de flux sur la grille entière la
-  plus fine, plusieurs marges, extrapolation à volume nul.
+  plus fine, plusieurs marges, extrapolation à volume nul. Une marge dont une
+  face traverse des nœuds recopiés d'une grille plus fine est repoussée vers
+  l'extérieur (pas de 0,025 L, au plus 0,5 L).
 - **Sillage** (`wake_drag`), **envergure** (`span_distribution`), **Cm**.
 
 `run3d` moyenne ces mesures sur la fenêtre `--avg`, un relevé par demi-temps
@@ -417,7 +444,7 @@ bancs.
 
 ## 8. Interface egui
 
-**`tab3d.rs`** : l'onglet « Soufflerie 3D » (≈ 2 300 lignes). Réglages en
+**`tab3d.rs`** : l'onglet « Soufflerie 3D » (≈ 2 400 lignes). Réglages en
 trois groupes, préréglages, estimation du coût avant lancement (grilles
 boîtes reprises de `Gpu3D::with_refinement_edges`, test
 `estimation_des_grilles` ; couches estimées par la surface mouillée à
@@ -470,13 +497,23 @@ Aucune n'est nécessaire au calcul par défaut. Principales :
 | `SOUFFLERIE_WGSL=dossier` | écrit ou relit les shaders engendrés |
 | `SOUFFLERIE_CONTROLES=1` | rétablit les contrôles d'exécution des shaders |
 | `SOUFFLERIE_WG` | taille des groupes de la collision (64 par défaut) |
-| `SOUFFLERIE_U16=0`, `SOUFFLERIE_PAIRES=0` | anciens rangements des populations |
+| `SOUFFLERIE_EP=0` | deux jeux de populations au lieu de la propagation en place |
+| `SOUFFLERIE_MACRO16=0` | vitesses et masse volumique en simple précision |
+| `SOUFFLERIE_U16=0`, `SOUFFLERIE_PAIRES=0` | autres rangements des populations (à deux jeux) |
 | `SOUFFLERIE_RECOUVERT=0` | calcule aussi les mailles recouvertes |
 | `SOUFFLERIE_RACCORD_PAROI=0` | ancien tirage des fantômes près d'une paroi |
 | `SOUFFLERIE_RANS=sa\|keps\|vles\|laminaire` | modèle des bancs (`aile_infinie`, `plaque3d`, `ahmed`, `cylindre3d`) |
 | `SOUFFLERIE_TBLE=eq\|gp\|gpc` | loi de paroi TBLE (bancs) |
 | `SOUFFLERIE_SURFELS=1`, `SOUFFLERIE_SURFELS_O1=1` | paroi par surfels ; schéma d'ordre 1 d'origine |
-| `SOUFFLERIE_ARETE_CONVEXE=1` (ou un angle) | paroi adhérente près des arêtes convexes franchies |
+| `SOUFFLERIE_SURFELS_MIROIR=1`, `SOUFFLERIE_SURFELS_RECON=1` | rebond miroir ; reconstruction linéaire (implique le miroir) |
+| `SOUFFLERIE_ARETE_CONVEXE=0` (ou un angle) | ôte la paroi adhérente près des arêtes convexes franchies (ou change l'angle minimal) |
+| `SOUFFLERIE_PLANCHER=partout\|beta` | plancher du glissement partout (ancien défaut), ou seulement où β ≤ 1 ; défaut : où h ≥ 0,2 δ₉₉ |
+| `SOUFFLERIE_DELTA_PAS` | pas entre deux recherches de δ₉₉ (16) |
+| `SOUFFLERIE_RHO_PAROI=0`, `SOUFFLERIE_COUCHE_LOI=0` | anciens calculs : paroi mobile à ρ = 1 ; ν̃ transporté sous h |
+| `SOUFFLERIE_SOL=mobile`, `SOUFFLERIE_SOL_PAROI=0` | ancien sol (rebond sur paroi mobile) ; sol ignoré par Spalart–Allmaras |
+| `SOUFFLERIE_BILAN_RECOPIE=1` | bilan sur boîte sans repousser les marges |
+| `SOUFFLERIE_ESSAI`, `SOUFFLERIE_U` | bits d'essai sur tous les bancs ; vitesse du réseau (`plaque3d`) |
+| `SOUFFLERIE_DIAG_Q=1` | répartition des fractions q des liens au démarrage |
 | `SOUFFLERIE_ARETE_DEG`, `SOUFFLERIE_SANS_LOI`, `SOUFFLERIE_SANS_LOI_BOITE` | diagnostics du décollement (`ahmed`) |
 | `SOUFFLERIE_BOITE_ENTIERE=1` | grille des bords remplacée par une boîte entière (contrôle) |
 | `SOUFFLERIE_PWH="h1,h2"` | hauteurs des relevés de pression pariétale |
@@ -500,7 +537,7 @@ carte) :
 | `lbm/tests/gpu.rs` | moteur GPU 2D contre processeur, demi-précision, raffinement local |
 | `lbm/tests/gpu3d.rs` | sphère Re = 100, sphère STL, paroi mince, loi de paroi 3D, raffinement 3D, transition |
 | `lbm/tests/mach3d.rs` | onde de cisaillement advectée, tourbillon convecté, défaut identique sans correction |
-| `lbm/tests/surfels.rs` | masse, Poiseuille incliné, sphère, convergence en maillage |
+| `lbm/tests/surfels.rs` | masse, Poiseuille incliné, sphère, convergence en maillage (défaut des surfels, sans reconstruction) |
 | `lbm/tests/panel.rs`, `wing.rs` | panneaux, couche limite, couplage Newton, aile finie |
 | tests unitaires des modules | `stl`, `sgeo`, `geom3d`, `bodies3d`, `surfel`, `surfel3d`, `tble`, `ibl3d`, `raff_auto`, `fwh`… ; `app` : estimation des grilles |
 

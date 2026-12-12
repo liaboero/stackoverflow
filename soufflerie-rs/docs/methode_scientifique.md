@@ -7,8 +7,9 @@ et raffinement imbriqué : formulation, validation et limites.*
 
 > [!NOTE]
 > Les chiffres viennent du [README](../README.md), dont les sections sont
-> citées entre guillemets ; état du code au commit `aa75c67` (novembre
-> 2026). L'implémentation est décrite dans le
+> citées entre guillemets ; état du code au commit `873262e` (12 décembre
+> 2026). Certaines séries datent de versions antérieures du solveur : c'est
+> alors précisé sous le tableau. L'implémentation est décrite dans le
 > [fonctionnement technique](technique.md).
 
 **Sommaire**
@@ -31,15 +32,17 @@ La soufflerie résout l'écoulement incompressible faiblement compressible
 autour d'une maquette par la méthode de Boltzmann sur réseau, réseau D3Q19,
 collision régularisée récursive, sur une grille cartésienne raffinée par
 grilles et couches imbriquées (facteur 2 en espace et en temps par niveau,
-×2 à ×16). Aux nombres de Reynolds élevés, la turbulence est modélisée par
+×2 à ×32). Aux nombres de Reynolds élevés, la turbulence est modélisée par
 Spalart–Allmaras (défaut), k-ε RNG ou une réduction VLES de ce dernier, et
 la paroi par une loi de Spalding raccordée à deux mailles de la surface et
 transmise par un rebond interpolé de Bouzidi en paroi mobile. Les efforts
 sont mesurés de trois façons indépendantes (échange de quantité de
 mouvement, intégration sur la surface, bilan sur des boîtes). Sur des ailes
 en écoulement attaché, la portance est à quelques pour cent à 10 % des
-mesures ; la traînée reste 1,3 à 3 fois trop forte, et le décollement sur
-paroi lisse n'est pas capté. Aucun facteur de recalage n'est employé : les
+mesures, et la traînée reste 1,3 à 3 fois trop forte environ. La portance
+maximale du NACA 0012 est celle de la mesure (1,61 à 1,62 à 17°) et elle est
+convergée en maillage ; la chute qui la suit est trop douce et ne l'est pas.
+La lunette du corps d'Ahmed à 35° décolle comme dans l'essai. Aucun facteur de recalage n'est employé : les
 constantes des modèles sont celles de leurs publications.
 
 Enchaînement des modèles au cours d'un pas de temps d'une grille :
@@ -235,7 +238,8 @@ pas retenu.
 
 ### 2.4 Comparaison des trois modèles
 
-Même binaire (« VLES sur la base k-ε RNG ») :
+Même binaire (« VLES sur la base k-ε RNG »). Série de novembre : les cas
+d'Ahmed y ont encore la lunette collée et le sol mobile (§ 9.8).
 
 | Cas | Spalart–Allmaras | k-ε RNG | VLES | Référence |
 | --- | --- | --- | --- | --- |
@@ -264,11 +268,19 @@ Firdaouss et Lallemand (2001), en paroi mobile de vitesse $\mathbf u_w$ :
 
 $$f_{\bar\imath}(\mathbf x, t+1) =
 \begin{cases}
-2q\,f_i^{*}(\mathbf x) + (1-2q)\,f_i^{*}(\mathbf x - \mathbf c_i) + 6w_i\,\mathbf c_{\bar\imath}\cdot\mathbf u_w, & q < \tfrac12,\\[4pt]
-\dfrac{1}{2q}\Big[f_i^{*}(\mathbf x) + (2q-1)\,f_{\bar\imath}^{*}(\mathbf x) + 6w_i\,\mathbf c_{\bar\imath}\cdot\mathbf u_w\Big], & q \ge \tfrac12,
+2q\,f_i^{*}(\mathbf x) + (1-2q)\,f_i^{*}(\mathbf x - \mathbf c_i) + 6w_i\,\rho\,\mathbf c_{\bar\imath}\cdot\mathbf u_w, & q < \tfrac12,\\[4pt]
+\dfrac{1}{2q}\Big[f_i^{*}(\mathbf x) + (2q-1)\,f_{\bar\imath}^{*}(\mathbf x) + 6w_i\,\rho\,\mathbf c_{\bar\imath}\cdot\mathbf u_w\Big], & q \ge \tfrac12,
 \end{cases}$$
 
 avec repli sur le rebond simple quand le voisin amont est lui-même coupé.
+
+La masse volumique $\rho$ du terme de paroi mobile (Ladd) est celle du nœud.
+Prise à 1, comme d'abord, une paroi qui glisse le long d'un fluide de masse
+volumique différente ne conserve même pas un écoulement uniforme : au pic
+d'aspiration ($\rho \approx 0{,}84$), elle entraînait le nœud plus vite qu'il
+n'allait, sans rappel. C'était la cause des divergences à forte incidence et
+sur les couches fines, d'abord attribuées au nombre de Mach du réseau
+(« Paroi mobile : masse volumique du nœud »).
 
 ![Rebond de Bouzidi : interpolation avant le rebond si q < ½, après si q ≥ ½](img/bouzidi.svg)
 
@@ -318,16 +330,35 @@ dans une passe propre (`wall3d`) sur le champ du pas précédent :
    n'est pas résolue au-dessus de $h$ : il est retiré où
    $h < 0{,}2\,\delta_{99}$ (borne de la couche interne, $\delta_{99}$ local
    de Griffin, Fu et Moin 2021). Le premier nœud reçoit la viscosité $\nu_w$
-   dans sa collision et $\tilde\nu = \kappa u_\tau h$. La vitesse extrapolée à
-   la paroi ne dépend plus de la place du nœud dans la maille, et la
-   contrainte transmise est $\tau_p$ partout.
-3. **Relaxation.** $u_w \leftarrow u_w + 0{,}1\,(u_s - u_w)$ : sans effet en
-   régime établi (0,1 ou 0,02 : mêmes efforts à 0,3 %), nécessaire à la
-   stabilité d'une paroi presque glissante.
-4. **Arêtes vives.** Aux mailles dont les liens touchent des faces à plus de
-   60° l'une de l'autre (bord de fuite, saumon plat, arête de marche), la
-   loi ne s'applique pas : paroi adhérente, avec la viscosité du modèle et
-   de la sous-maille. Tout seuil entre 30° et 80° classe les mêmes mailles.
+   dans sa collision et $\tilde\nu = \kappa u_\tau h$ ; les autres nœuds à
+   moins de $h$ de la paroi reçoivent $\tilde\nu = \kappa u_\tau y$, la longueur
+   de mélange que suppose la loi, au lieu du $\tilde\nu$ transporté (« Couche
+   de la loi de paroi »). La vitesse extrapolée à la paroi ne dépend plus de
+   la place du nœud dans la maille, et la contrainte visée est $\tau_p$
+   partout.
+3. **Moyenne relaxée, fluctuation donnée par la loi.** Le glissement moyen
+   $\bar u_s$ suit $u_s$ avec un taux de 0,1 par pas : sans ce retard, une
+   paroi presque glissante dérive. Mais une paroi à vitesse lissée est
+   adhérente pour les fluctuations de maille, et entretient un mode
+   pair–impair quand elle passe à mi-maille ($q = \tfrac12$). La loi impose
+   une contrainte, pas une vitesse : la fluctuation du glissement est celle
+   qu'elle donne,
+
+   $$u_w = \bar u_s + (u_n - \bar u_n) - y_n\,(g - \bar g), \qquad
+   g = \frac{u_\tau^2}{\nu + \nu_w},$$
+
+   les moyennes $\bar u_n$ et $\bar g$ étant relaxées au même taux. En
+   écoulement stationnaire, rien ne change.
+4. **Arêtes vives.** La loi suppose une paroi plane sous le nœud et sous le
+   point relevé. Elle ne s'applique pas, et la paroi reste adhérente (avec la
+   viscosité du modèle et de la sous-maille) :
+   - aux mailles dont les liens touchent des faces à plus de 60° l'une de
+     l'autre (saumon plat, arête de marche) ; tout seuil entre 30° et 80°
+     classe les mêmes mailles ;
+   - à moins de $h$ d'une arête convexe de moins de 90° franchie par
+     l'écoulement, dont le coude est concentré sur l'arête et non réparti sur
+     une surface courbe à facettes (`SOUFFLERIE_ARETE_CONVEXE=0` l'ôte).
+     C'est ce qui fait décoller la lunette d'Ahmed à 35° (§ 9.8).
 
 ![Couche pariétale : profil linéaire entre la paroi et h = 2 mailles, glissement u_s à la paroi, relevé u_h à h](img/couche_parietale.svg)
 
@@ -335,16 +366,19 @@ dans une passe propre (`wall3d`) sur le champ du pas précédent :
 maille : le premier nœud ne voit qu'un profil linéaire et un glissement de
 paroi qui transmettent la contrainte $\tau_p$ de la loi.*
 
-Traitement retenu pour chaque maille pariétale (défaut en trait plein,
-options en pointillé) :
+Traitement de chaque maille pariétale (défaut en trait plein, options en
+pointillé) :
 
 ```mermaid
 flowchart TD
   P["maille pariétale"] --> E{"liens vers des faces<br/>à plus de 60° ?"}
   E -- "oui : arête vive" --> A["paroi adhérente<br/>Bouzidi, u_w = 0<br/>ν du modèle + sous-maille"]
-  E -- non --> X{"à moins de h d'une arête<br/>convexe franchie ?"}
-  X -. "oui, avec<br/>SOUFFLERIE_ARETE_CONVEXE" .-> A
-  X -- non --> S["loi de Spalding à h = 2<br/>glissement relaxé, ν_w = κ u_τ h"]
+  E -- non --> X{"à moins de h d'une arête<br/>convexe franchie (< 90°) ?"}
+  X -- oui --> A
+  X -- non --> S["loi de Spalding à h = 2<br/>glissement moyen + fluctuation<br/>ν_w = κ u_τ h"]
+  S --> D{"couche limite résolue ?<br/>h < 0,2 δ₉₉"}
+  D -- non --> F["glissement borné en bas<br/>par le profil ancré à h"]
+  D -- oui --> G["sans plancher"]
   S -. "SOUFFLERIE_TBLE" .-> TB["τ_p de la TBLE<br/>au lieu de Spalding"]
   P -. "SOUFFLERIE_SURFELS" .-> SU["paroi volumique<br/>par surfels (§ 3.4)"]
 ```
@@ -361,8 +395,20 @@ Variantes essayées et écartées (« Problèmes connus de la méthode »,
 mouvement inverse (Asmuth et al. 2021), reconstruction du premier nœud
 (Malaspinas et Sagaut 2014 ; Degrigny et al. 2021), contrainte imposée comme
 force, loi avec gradient de pression de Townsend (1961) et Mellor (1966),
-y compris filtrée. Toutes dégradent l'écoulement attaché ou divergent ; le
-détail est dans le README.
+y compris filtrée, paroi virtuelle à $q = 1$, glissement asservi à
+l'échange (juste sur la marche, mais Cz −20 % sur l'aile : l'échange d'une
+maille n'est une mesure locale du frottement que sur une paroi plane alignée
+sur la grille ; Ponsin et Lozano 2025 se limitent à ce cas). Toutes dégradent
+l'écoulement attaché ou divergent ; le détail est dans le README.
+
+**Le plancher du glissement**, point encore ouvert. Il est nécessaire là où la
+couche limite tient dans la hauteur de raccord : sans lui, le Cx de l'aile à
+4° monte de 53 %. Mais il pousse le fluide pariétal vers l'aval là où elle est
+résolue. Le critère $\delta$ ci-dessus, retenu par défaut, le retire derrière
+le recollement de la marche sans rien changer à l'attaché. Un second critère,
+en option (`SOUFFLERIE_PLANCHER=beta`), le retire où
+$\beta = h\,(1/\rho)\,\partial_s p/u_\tau^2 > 1$ : il fait décrocher l'aile, au
+prix du maximum de portance (§ 9.5).
 
 ### 3.3 Loi de paroi hors équilibre (TBLE)
 
@@ -383,7 +429,8 @@ $y^+(h) = 245$, 1,000 à 6800. `eq` redonne Spalding (Cz à 0,5 %) ; `gp` et
 l'épaisseur de couche limite $\delta$ ou plus, et les termes sources
 $u_h\partial_s u_h$ et $\partial_s p$, chacun une vingtaine de fois
 $u_\tau^2/h$, se compensent presque ; leur reste est surtout la perte
-numérique de pression totale du champ. Défaut inchangé.
+numérique de pression totale du champ. Défaut inchangé. (Comparaisons faites
+avant la correction de la paroi mobile du § 3.1.)
 
 ### 3.4 Paroi volumique par surfels (option)
 
@@ -419,16 +466,33 @@ circulaire) :
 | Canal incliné, H = 10,7 → 21,5 | 10 % → 5,1 % | 0,74 % → 0,20 % | 1,89 à 1,99 | — |
 | Conduite, R = 10 → 20 | 7,4 % → 3,7 % | 1,2 % → 0,29 % | 1,97 à 2,01 | 5,5 % → 2,5 % |
 
-Sphère à Re = 100 (D = 8) : Cx 1,248 contre 1,236 avec Bouzidi.
+Deux variantes traitent la répartition des populations dans les voxels coupés,
+uniforme dans le schéma d'origine (« Perte à l'arrêt et bord de fuite des
+surfels ») :
 
-**Limite.** Avec le modèle de turbulence, une perte de pression totale naît
-au point d'arrêt et au bord d'attaque : perte intégrée à $x/c = 0$ de
-$0{,}050\,qc$ contre $0{,}011$ avec Bouzidi (aile à 4°), y compris en paroi
-glissante. Le rassemblement et la dispersion sont uniformes sur chaque
-parallélépipède : la distribution des populations reste d'ordre 1 là où le
-gradient normal est fort. Conséquences : couche limite de la plaque deux fois
-trop épaisse, Cx de l'aile infinie à 4° de 0,043 contre 0,016 (Bouzidi),
-corps d'Ahmed dont les trois mesures d'efforts s'écartent. Option désactivée.
+- *rebond miroir* (`SOUFFLERIE_SURFELS_MIROIR=1`) : chaque particule est
+  renvoyée là où la paroi la réfléchit, par une involution affine du
+  parallélépipède découpée exactement ;
+- *reconstruction linéaire* (`SOUFFLERIE_SURFELS_RECON=1`, avec le miroir) :
+  chaque voxel coupé est lu comme un profil le long de la normale, à pente
+  bornée et masse exacte.
+
+| Cas | Surfels | + miroir | + reconstruction | Bouzidi |
+| --- | --- | --- | --- | --- |
+| Sphère Re = 100, D = 8 : Cx boîte (convergé ≈ 1,135) | 1,249 | 1,219 | 1,129 | 1,242 |
+| Aile 4° : perte de p₀ à x/c = 0, en $qc$ | 0,049 | 0,033 | 0,027 | 0,011 |
+| Aile 4° : Cz / Cx (boîte) | 0,399 / 0,0432 | 0,414 / 0,0418 | 0,404 / 0,0392 | 0,457 / 0,0156 |
+| Plaque : δ* à 0,6 L (mailles) | 0,62 | 0,59 | 0,55 | 0,26 |
+
+**Limite.** En laminaire, la reconstruction rend les surfels plus justes que
+Bouzidi : la sphère est à 1 % de la valeur convergée dès 8 mailles par
+diamètre, contre 9 %. En turbulent, la couche limite de la plaque reste deux
+fois trop épaisse et la traînée de l'aile 2,5 fois celle de Bouzidi. L'erreur
+dominante n'est plus la répartition des populations, mais la contrainte
+turbulente imposée par le rebond et la viscosité des voxels coupés. Les voxels
+traversés par les deux faces du bord de fuite ne sont pas dédoublés. Les
+surfels et leurs variantes restent désactivés. (Série antérieure à la
+correction de la paroi mobile du § 3.1, qui ne concerne que Bouzidi.)
 
 ## 4. Raffinement local
 
@@ -502,10 +566,9 @@ d_k = d_{k+1} + m \text{ mailles du niveau } k,\ m = 4 \text{ (boîte)},\ 7 \tex
 
 règles tirées des essais précédents, sans réglage nouveau. Sur TR-1208, la
 règle retrouve presque les emprises manuelles (« Raffinement automatique »).
-Limite connue : avec `--raff-auto`, la grille entière la plus fine est une
-boîte serrée dont les faces passent dans la couche pariétale, en partie
-recopiée de la grille fine ; le bilan sur boîte y dépend de la marge et
-n'est pas exploitable (Ahmed sans sol : 0,309 / 0,331 à 0,05 / 0,1 L).
+La grille entière la plus fine y est une boîte serrée, en partie recopiée de
+la couche pariétale ; les faces du bilan sur boîte sont repoussées hors des
+nœuds recopiés (§ 7).
 
 ### 4.4 Placement du bord de fuite
 
@@ -535,11 +598,24 @@ vers environ 0,267 (VSPAERO en panneaux épais : 0,265).
   résiduelle amont 2,63 → 0,004 U/L, Cx 0,254 → 0,214. Les images des
   bords périodiques sont effacées : la portance de l'aile AR 4 ne varie que
   de 0,4 % quand la veine passe de 2 à 39 M mailles.
-- **Sol mobile** (`--sol`) : plancher qui défile à la vitesse amont,
-  plafond glissant ; pas encore avec le raffinement local.
+- **Sol** (`--sol`) : réflexion spéculaire au plancher, c'est-à-dire un sol
+  glissant, et plafond glissant ; pas encore avec le raffinement local. C'est
+  la limite sans frottement d'un tapis qui défile à la vitesse amont. Le
+  rebond sur une paroi mobile, employé d'abord (`SOUFFLERIE_SOL=mobile`),
+  passe exactement à mi-maille et à la vitesse du fluide : un mode
+  pair–impair y freinait tout le soubassement (§ 9.8). Le sol compte comme
+  paroi pour Spalart–Allmaras.
 
 La soufflerie 3D n'a pas de correction de blocage (la 2D applique celle
-d'Allen et Vincenti).
+d'Allen et Vincenti). Pour une traînée d'automobile comparée à la mesure, une
+marge d'au moins 0,6 L (blocage ≤ 1,6 %) est nécessaire (§ 9.8).
+
+**Vitesse du réseau.** $U = 0{,}1$ n'est pas neutre. Entre 0,1 et 0,05, la
+portance de l'aile infinie baisse de 2 à 8 %, bien plus que l'effet physique
+du Mach (≈ 1 %). C'est une erreur de discrétisation de la couche limite
+sous-résolue : sur la plaque, l'écart entre les deux vitesses tombe de 22 % à
+5–11 % en raffinant la paroi. Réduire $U$ n'est donc pas plus juste, et la
+vitesse reste à 0,1 (« Vitesse du réseau et fortes incidences »).
 
 ## 6. Transition et décambrage visqueux
 
@@ -606,7 +682,10 @@ Trois mesures indépendantes, affichées ensemble par `run3d` et l'interface :
    sur deux boîtes (0,1 et 0,15 L de marge) dans la grille la plus fine,
    traînée extrapolée à volume nul (la veine a un léger gradient de pression
    longitudinal). Indépendante du traitement de la paroi : c'est l'arbitre
-   de la portance et la mesure retenue pour la traînée.
+   de la portance et la mesure retenue pour la traînée. Une marge dont une
+   face traverse des nœuds recopiés d'une grille plus fine est repoussée vers
+   l'extérieur ; le bilan ne dépend alors plus de la marge qu'à 0,5 % près
+   (aile AR 4 avec couche ×4).
 
 S'y ajoutent la décomposition de la traînée dans un plan aval (Betz,
 Maskell : sillage visqueux, traînée induite, `--sillage 1`) et la
@@ -631,6 +710,12 @@ solveur est de 0,03 à 0,05 maille (≈ 0,2 à 0,4 pour la géométrie exacte).
 
 Aucun facteur de recalage. « Boîte » : bilan sur boîtes ; « surface » :
 intégration sur la surface.
+
+> [!NOTE]
+> La loi de paroi a changé de novembre à décembre 2026 (§ 3). Les cas 9.4, 9.5
+> et 9.7 sont au dernier état ou à celui qui le précède, sans écart mesurable
+> entre les deux hors de la marche. Les cas 9.2, 9.3 et 9.6 mêlent des séries
+> plus anciennes, signalées ; elles restent à refaire.
 
 ### 9.1 Sphère
 
@@ -661,7 +746,12 @@ portante à polaires visqueuses 0,251. Pas de mesure.
 | --- | --- | --- |
 | 4°, L = 16 + ×4 (« Comparaison aux références : état actuel ») | 0,2898 | 0,015 (0,016) |
 | 4°, moyenne sur 4 placements du bord de fuite : ×2 / ×4 / ×8 | 0,276 / 0,271 / 0,269 | — |
+| 4°, ×2 + couche ×4 de 16 mailles, bilan corrigé (« Raffinement automatique ») | 0,2881 | 0,0250 |
 | 4°, ×2 + couches ×4, ×8, ×16 (19, 23, 32 mailles ; « Couche pariétale fine ») | 0,2724 | 0,023 (0,030) |
+
+(Séries antérieures à la correction de la paroi mobile. Les bilans des lignes à
+couches publiés avant la correction du § 7 sous-estiment Cx, jusqu'à 20 % :
+c'est le cas de la dernière ligne.)
 
 La portance moyenne sur le placement converge vers celle de VSPAERO en
 panneaux épais ; un placement unique porte ±3 % à ×4. La loi de paroi
@@ -681,34 +771,46 @@ Schneider (1951) : flèche 45°, allongement 8,02, effilement 0,45, NACA
 | 8°, ×4 | 0,5336 | 0,031 (0,036) | 0,499 / 0,021 | 0,531 / 0,026 |
 | 8°, ×4 + couche ×8 | 0,5457 | 0,026 (0,030) | id. | id. |
 
-La portance dépasse la mesure de 9 à 10 % et VSPAERO de 3 à 6 % ; elle
-ne se résorbe pas avec la résolution près de la paroi, contrairement à
-l'aile AR 4 (série antérieure à la correction de la normale : 0,545 à ×4,
-0,562 à ×8 + couche ×16, « Couche pariétale fine »). Ni le
-blocage (+0,4 % dans une veine 2,5 fois plus large), ni la loi de paroi, ni
-le Mach du réseau (≈ +1 %) ne l'expliquent seuls. La traînée de la boîte
-est 1,3 fois la mesure, celle d'une couche limite supposée turbulente dès le
-bord d'attaque.
+Refait depuis avec la couche de la loi de paroi (8°, `--raff 3`, boîtes ×2 à
+×8 ; efforts de surface) :
+
+| Cas | Cz | Cx (pression + frottement) | Mesure Cz / Cx |
+| --- | --- | --- | --- |
+| 8°, ×8 | 0,512 | 0,0277 (0,0216 + 0,0061) | 0,499 / 0,021 |
+| 8°, ×8 + ×16 au bord d'attaque (`--ba 1`) | 0,536 | 0,0294 (0,0229 + 0,0065) | id. |
+
+La portance passe ainsi de +9 à 10 % à +3 % de la mesure, la traînée reste 1,3
+fois trop forte. Dans la première série, les bilans des lignes à couche ×8
+sous-estiment Cx, jusqu'à 20 % (§ 7). Ni le blocage (+0,4 % dans une veine
+2,5 fois plus large), ni le Mach du réseau (≈ +1 %) n'expliquent l'excès de
+portance restant. Le calcul suppose la couche limite turbulente dès le bord
+d'attaque, ce qui n'est pas établi pour l'essai. Les deux séries sont
+antérieures à la correction de la paroi mobile.
 
 ### 9.4 Aile d'envergure infinie NACA 0012 (Re = 6·10⁶)
 
 Veine périodique en envergure, sans traînée induite ; références Ladson
-(NASA TM-4074) et TMR. Bilan sur boîte de la tranche centrale, ny = 60
-(« Glissement des nœuds posés sur la paroi ») :
+(NASA TM-4074) et TMR. Bilan sur boîte de la tranche centrale, 64 mailles par
+corde (« Paroi mobile : masse volumique du nœud ») :
 
-| α | 64 mailles Cz / Cx | 128 mailles Cz / Cx | Ladson Cz / Cx |
-| --- | --- | --- | --- |
-| 0° | −0,013 / 0,0145 | −0,013 / 0,0138 | 0 / 0,0081 |
-| 4° | 0,458 / 0,0157 | 0,458 / 0,0140 | 0,43 à 0,44 / 0,0081 à 0,0088 |
-| 8° | 0,971 / 0,0286 | 0,898 / 0,0224 | 0,87 à 0,89 / 0,0099 à 0,0105 |
+| α | Cz / Cx | Ladson Cz / Cx |
+| --- | --- | --- |
+| 4° | 0,452 / 0,0181 | 0,43 à 0,44 / 0,0081 à 0,0088 |
+| 8° | 0,962 / 0,0321 | 0,87 à 0,89 / 0,0099 à 0,0105 |
+| 10° | 1,095 / 0,0349 | 1,07 à 1,08 / 0,0117 à 0,0120 |
+| 12° | 1,293 / 0,0422 | 1,26 à 1,27 / — |
 
-Avec une couche ×16 à la paroi (256 mailles par corde) sur 128 de base :
-Cz 0,442 et Cx 0,0122 à 4° (dans la fourchette de Ladson pour la première
-fois), 0,897 et 0,0198 à 8° (« Raffinement de paroi par zones »). La
-traînée reste 1,6 à 2,2 fois la mesure à 128 mailles. Le glissement libre,
-sans aucun frottement, en a déjà 1,5 à 2 fois : l'essentiel de l'excès est
-une perte numérique de l'écoulement non visqueux près de la paroi, acquise
-au bord d'attaque.
+Avec le critère de plancher par défaut, 4° donne 0,451 / 0,0178.
+
+**La traînée est 2 à 3 fois la mesure.** La correction de la paroi mobile l'a
+augmentée de 10 à 16 % en attaché, entièrement en pression : l'ancien terme
+poussait l'extrados et compensait une partie de l'excès. Avant elle, à 128
+mailles, Cz et Cx valaient 0,458 / 0,0140 à 4° et 0,898 / 0,0224 à 8°, et une
+couche ×16 à la paroi donnait 0,442 / 0,0122 et 0,897 / 0,0198. Ces points ne
+sont pas refaits, mais ils montrent l'effet du maillage : l'excès de portance à
+8° disparaît à 128 mailles et la traînée décroît. Le glissement libre, sans
+aucun frottement, avait déjà 1,5 à 2 fois la traînée mesurée : l'essentiel de
+l'excès est une perte numérique près de la paroi, acquise au bord d'attaque.
 
 ### 9.5 Décrochage (NACA 0012, Re = 6·10⁶)
 
@@ -717,20 +819,47 @@ Ladson : Cz max 1,61 à 1,63 à 17,1–17,2°, chute à 1,0–1,2 à 18°. TMR
 
 | α | 2D Newton | 3D, 64 mailles | 3D, 128 mailles | Ladson | TMR SA |
 | --- | --- | --- | --- | --- | --- |
-| 10° | 1,0924 | 1,115 | 1,112 | 1,07–1,08 | 1,091 |
-| 15° | 1,5526 | 1,491 | 1,591 ± 0,006 | 1,51–1,53 | 1,546 |
-| 17° | 1,6466 | 1,641 ± 0,014 | 1,790 ± 0,020 | 1,61–1,63 | 1,67 |
-| 18° | — (Newton diverge > 17,7°) | 1,706 ± 0,031 | 1,714 ± 0,016 | 1,0–1,2 | 1,69 |
-| 19° | — | 1,693 ± 0,018 | 1,765 ± 0,009 | — | 1,60 |
+| 10° | 1,092 | 1,095 | — | 1,07–1,08 | 1,091 |
+| 14° | 1,474 | 1,452 | 1,426 | 1,44–1,45 | — |
+| 15° | 1,553 | 1,321 | 1,449 | 1,51–1,53 | 1,546 |
+| 16° | — | 1,560 | 1,574 | 1,57–1,58 | 1,62 |
+| 17° | 1,647 | **1,611** | **1,620** | 1,61–1,63 | 1,67 |
+| 18° | — (diverge > 17,7°) | 1,518 | 1,508 | 1,0–1,2 | 1,69 |
+| 19° | — | 1,432 | — | — | 1,60 |
+| 20° | — | 1,422 | — | — | — |
 
 ![Portance du NACA 0012 jusqu'au décrochage : soufflerie 3D à 64 et 128 mailles par corde, TMR et Ladson](img/decrochage.svg)
 
-La 2D suit TMR/SA à −1,5 à +0,5 % jusqu'à 17,7°. La soufflerie 3D ne
-décroche pas : Cz plafonne à 1,7–1,8, aucun point de décollement n'est
-relevé jusqu'à 19° (à la paroi comme le long de la normale), divergence à
-20°, pas de convergence en maillage au voisinage du maximum. Doubler la
-résolution à la paroi (couche ×16) n'y change rien. Cm n'est pas
-exploitable (TMR +0,0068 à 10°, ici −0,012).
+**Ce qui est acquis.** La portance maximale est celle de Ladson, au même angle
+au degré près, et elle est convergée en maillage : 1,605, 1,614
+et 1,619 à 17° pour 64, 128 et 512 mailles par corde à la paroi (couche ×32),
+avec le critère de plancher par défaut. Le calcul ne diverge plus à 20°. Le
+creux de 15° à 64 mailles est un défaut de résolution ; il disparaît à 128.
+
+**Ce qui ne l'est pas.** Après le maximum, la portance baisse de 6 % à 18°, là
+où la mesure tombe à 1,0–1,2, et cette baisse n'est pas convergée : à 19°, la
+couche ×32 donne 1,62 contre 1,43 à 64 mailles. Aucun reflux moyen n'apparaît
+à la paroi. La perte de portance vient d'une couche limite qui s'épaissit au
+bord de fuite, pas d'un décollement.
+
+Cause identifiée : le plancher du glissement (§ 3.2), qui pousse le fluide
+pariétal derrière le pic d'aspiration. Le retirer selon le critère β
+(`SOUFFLERIE_PLANCHER=beta`) fait vraiment décrocher l'aile :
+
+| Cz (64 / 128 mailles) | 4° (Cx) | 17° | 18° | 19° | 20° |
+| --- | --- | --- | --- | --- | --- |
+| Défaut | 0,451 (0,0178) | 1,605 / 1,614 | 1,515 / 1,498 | 1,431 / — | 1,423 / — |
+| Plancher si β ≤ 1 | 0,448 (0,0203) | 1,503 / 1,491 | 1,411 / 1,378 | 1,199 / 1,253 | 0,922 / — |
+| Ladson | 0,43–0,44 (0,008) | 1,61–1,63 | 1,0–1,2 | — | — |
+
+La chute est alors à peu près convergée, avec un reflux au bord de fuite, mais
+le maximum passe 7 % sous la mesure et la traînée attachée monte de 11 % : la
+couche limite, trop épaisse en amont, décolle trop tôt dès que la paroi ne la
+pousse plus. C'est une option d'étude, pas le défaut.
+
+La 2D suit TMR/SA à −1,5 à +0,5 % jusqu'à 17,7°. Cm n'était pas exploitable
+près du décrochage (TMR +0,0068 à 10°, −0,012 dans la série de novembre, non
+refaite).
 
 ### 9.6 Plaque plane turbulente
 
@@ -746,72 +875,97 @@ plane », borne au nœud) :
 | 64 | 0,245 / 0,192 | 0,107 / 0,083 |
 | 128 | 0,304 / 0,232 | 0,213 / 0,167 |
 
-Le facteur de forme (H ≈ 1,27) et le frottement (Cf de la loi à 10 % de la
-théorie, frottement transmis égal à $\rho u_\tau^2$) sont justes ; la
+(Série de novembre.) Au dernier état, à L = 64 et $x = 0{,}6L$ : frottement
+par échange 0,00454, frottement de la loi 0,00401, théorie 0,00389 ; θ = 0,221
+maille, théorie 0,097. Le frottement de la loi est à 3 % de la théorie, mais
+celui que la paroi transmet dépasse la loi de 13 % depuis la correction de la
+paroi mobile (3 % avant).
+
+Le facteur de forme (H ≈ 1,27) est juste ; la
 couche lente couvre 3 à 4 mailles de la grille la plus fine quelle que soit
 la résolution, d'où une épaisseur 1,4 à 6 fois trop forte. L'excès naît au
 nez, là où commence la loi de paroi : le premier nœud doit garder la
 viscosité $\kappa u_\tau h$ pour que le rebond transmette $\rho u_\tau^2$,
-et cette viscosité fait passer le frottement aux nœuds 2 à 4.
+et cette viscosité fait passer le frottement aux nœuds 2 à 4. L'épaisseur
+converge avec la résolution de la paroi : θ passe de 0,203 à 0,154 puis 0,113
+maille de la veine sans raffinement, à ×2 et à ×4 (simple précision, avant la
+correction de la paroi mobile).
 
 ### 9.7 Marche descendante de Driver et Seegmiller (1985)
 
 Canal extrudé d'envergure périodique, expansion 1,125, Re_h ≈ 36 000 ;
-recollement par changement de signe de $u$ au premier nœud et du frottement
-(« Décollement aux arêtes vives ») :
+recollement par changement de signe de $u$ au premier nœud et du frottement.
+Le calcul de référence a 16 mailles par hauteur de marche et une couche limite
+amont développée sur 80 h. Effet cumulé des corrections (« Couche de la loi de
+paroi », « Plancher selon l'épaisseur locale de couche limite ») :
 
-| h (mailles) | H amont | x_r/h (u, 1er nœud) | x_r/h (frottement) | Durée |
-| --- | --- | --- | --- | --- |
-| 8 | 1,82 | 5,14 | 6,63 | 18 s |
-| 16 | 1,72 | 5,45 | 6,54 | 130 s |
-| 32 | 1,58 | 5,76 | 6,79 | 20 min |
-| mesure | ≈ 1,3 | 6,26 ± 0,10 | | |
+| État de la loi de paroi | H | Re_θ | x_r/h (1er nœud) | x_r/h (frottement) | Cf à 10 h | Cf à 20 h |
+| --- | --- | --- | --- | --- | --- | --- |
+| couche $\tilde\nu = \kappa u_\tau y$ sous h | 1,62 | 13 900 | 5,86 | 7,55 | 0,0035 | 0,0063 |
+| + fluctuation donnée par la loi | 1,20 | 4 210 | 6,30 | 10,7 | −0,0002 | 0,0012 |
+| + paroi mobile à la masse volumique du nœud | 1,22 | 4 922 | 6,33 | 10,51 | −0,0002 | 0,0012 |
+| + plancher selon δ (**défaut**) | 1,27 | 5 353 | **6,53** | **8,50** | 0,0004 | 0,0016 |
+| mesure | ≈ 1,3 | 5 000 | 6,26 ± 0,10 | | ≈ 0,001 | ≈ 0,002 |
 
-L'arête à 90° est traitée en arête vive (paroi adhérente) : le décollement
-y est fixé et x_r est à 8 % de la mesure, encadré par les deux relevés. La
-couche amont est trop pleine (couche lente de la plaque plane). **En aval
-du recollement, le frottement (Cf ≈ 0,004 à 0,007 de 10 à 20 h) est 2 à
-3 fois celui d'une couche limite qui se reconstruit** (≈ 0,002 chez Driver et
-Seegmiller) et 10 à 20 fois celui de la loi : la contrainte que reçoit le
-premier nœud vient de la viscosité de Spalart–Allmaras de la couche
-cisaillée advectée, non de la loi. Comparaison limitée à x_r (données
-Cf(x), Cp(x) de la TMR non récupérées).
+L'arête à 90° est traitée en arête vive : le décollement y est fixé. La couche
+amont est maintenant celle de l'essai, et le recollement au premier nœud est à
+4 % de la mesure. Le frottement en aval, autrefois 2 à 3 fois trop fort,
+portait un mode pair–impair des deux premiers rangs, propre aux parois posées
+exactement à mi-maille ; il est maintenant un peu trop faible, à 20 % de la
+mesure à 20 h.
+
+**Ce qui reste** : le frottement se relève trop tard après la bulle et ne
+change de signe qu'à 8,5 h. Ces 2,2 h de retard ne viennent pas du plancher :
+sans lui, 8,49 h. Les données Cf(x) et Cp(x) de la TMR n'ont pas été
+récupérées ; les valeurs mesurées de Cf sont des ordres de grandeur.
 
 ### 9.8 Corps d'Ahmed
 
 Maquette de 1044 × 389 × 288 mm avec pieds, garde au sol 50 mm, U = 40 m/s,
-Re = 2,78·10⁶ (Lienhart et Becker), sol mobile (les essais ont un plancher
-fixe), blocage 3,3 %. Décomposition d'Ahmed, Ramm et Faltin (1984) : avant
-C_K, lunette C_S, culot C_B, reste C_R.
+Re = 2,78·10⁶ (Lienhart et Becker), sol glissant (les essais ont un plancher
+fixe), veine de marge 0,4 L (blocage 3,3 %). Décomposition d'Ahmed, Ramm et
+Faltin (1984) : avant C_K, lunette C_S, culot C_B. « Profils » : écart moyen
+|ΔU|/U aux points de Lienhart, au-dessus de la lunette / partout. L = 136, 16 t*
+dont 8 de moyenne :
 
-| Cas | L | Cx boîte | Cx surface | C_K | C_S | C_B |
+| Cas | Cx surface | Cx boîte | C_K | C_S | C_B | Profils |
 | --- | --- | --- | --- | --- | --- | --- |
-| 25° | 64 | 0,454 | 0,512 | 0,113 | 0,134 | 0,226 |
-| 25° | 136 | 0,340 | 0,373 | 0,028 | 0,128 | 0,165 |
-| 25°, mesure | | 0,285 | | 0,020 | 0,140 | 0,070 |
-| 35° | 136 | 0,613 | 0,588 | 0,029 | 0,415 | 0,087 |
-| 35°, mesure | | ≈ 0,26 | | 0,016 | — | — |
+| 25° | 0,335 | 0,323 | −0,013 | 0,152 | 0,142 | 0,033 / 0,057 |
+| 25°, mesure | 0,285 | | 0,016–0,020 | 0,140 | 0,070–0,089 | |
+| 35° | 0,347 | 0,324 | −0,012 | 0,163 | 0,145 | 0,063 / 0,063 |
+| 35°, mesure | ≈ 0,26 | | 0,016 | — | — | |
 
-À 25°, la lunette est juste et l'avant le devient en affinant (garde au
-sol de 3 à 6 mailles) ; l'excès est au culot (×2,4), la lunette restant
-attachée là où l'essai montre un décollement partiel. **À 35°, le régime est
-faux** : la lunette reste attachée (U ≈ 35 m/s à 5 mm de la paroi contre
-−3 m/s mesurés), C_S vaut 0,41 à toutes les grilles.
+(Calculs antérieurs à la correction de la paroi mobile et au plancher selon δ,
+qui ne changent rien de mesurable à L = 64.)
 
-Cause isolée : le glissement de la loi de paroi sur les deux ou trois mailles
-qui suivent l'arête du toit, dont le relevé à $h$ voit l'écoulement rapide du
-toit. L'option `SOUFFLERIE_ARETE_CONVEXE=1` rend la paroi adhérente à moins
-de $h$ d'une arête saillante franchie par l'écoulement (angle entre faces
-≥ 20°) :
+Deux corrections ont rendu ces régimes justes :
 
-| Cas | L | Cx surface avant / après | C_S avant / après | Lunette |
+- **Arêtes convexes** (§ 3.2). À 35°, la lunette restait collée : le relevé à
+  $h$ des deux ou trois mailles qui suivent l'arête du toit voyait
+  l'écoulement rapide du toit. La paroi y est maintenant adhérente, et la
+  lunette décolle dès l'arête, avec une bulle de culot de 276 mm. L'écart aux
+  profils au-dessus de la lunette passe de 0,50 à 0,06, Cx de 0,57 à 0,40.
+- **Sol glissant** (§ 5). Le soubassement perdait la moitié de sa pression
+  totale. Le jet de sortie passe de 31,4 à 42,9 m/s (42,8 mesurés), et Cx
+  baisse encore de 14 % aux deux angles.
+
+**L'excès restant est au culot et tient surtout au blocage de la veine.** À
+0,4 L de marge, la veine est à Cp ≈ −0,08 au droit du culot, qui baigne dans
+cette dépression. À 25° et L = 96 :
+
+| Marge (blocage) | Cp de la veine au culot | Cx surface | C_K | C_B |
 | --- | --- | --- | --- | --- |
-| 35° | 96 | 0,664 / 0,476 | 0,393 / 0,217 | collée → décollée |
-| 25° | 96 | 0,385 / 0,448 | 0,124 / 0,158 | collée → bulle d'arête, recollée |
+| 0,4 L (3,3 %) | −0,076 | 0,352 | 0,019 | 0,138 |
+| 0,6 L (1,6 %) | −0,028 | 0,327 | 0,038 | 0,111 |
+| extrapolé à Cp nul | 0 | ≈ 0,31 | ≈ 0,05 | ≈ 0,095 |
+| mesure | | 0,285 | 0,016–0,020 | 0,070–0,089 |
 
-Le régime de 35° devient le bon (Cx −28 %, encore 1,8 fois la mesure), mais
-Cx monte de 16 % à 25°. L'option n'est pas activée par défaut tant que 25°
-n'est pas jugé à L = 136.
+En reportant ces écarts à L = 136, on attend Cx ≈ 0,295. **C'est une
+extrapolation, pas un calcul** : à 0,6 L de marge et L = 136, il faudrait 126 M
+mailles, hors de la carte. Ni la paroi du culot, ni les arêtes, ni le modèle de
+turbulence ne déplacent C_B de plus d'environ 0,01. Un plancher fixe sous loi
+de paroi, plus proche de l'essai (`ahmed --plancher 1`), donne C_K = −0,004 et
+ne change pas le culot.
 
 ### 9.9 Autres cas
 
@@ -830,16 +984,20 @@ n'est pas jugé à L = 136.
 
 ### Forces
 
-- Portance en écoulement attaché à quelques pour cent à 10 % des mesures,
-  avec trois mesures d'efforts indépendantes qui s'accordent à 1 % près
-  (boîte et surface, aile AR 4 avec couches).
+- Portance en écoulement attaché à quelques pour cent à 10 % des mesures.
+- Portance maximale du NACA 0012 juste et convergée en maillage : 1,61 à 1,62 à
+  17°, Ladson 1,61 à 1,63.
+- Corps d'Ahmed en bon régime à 25° comme à 35°, profils de vitesse à 6 % près.
+- Trois mesures d'efforts indépendantes, dont un bilan sur boîte qui ne dépend
+  ni de la paroi ni de sa marge.
 - Passage du 2D au 3D juste : l'aile AR 4 porte 0,63 fois l'aile infinie
   au même maillage, le rapport de la ligne portante de Helmbold (0,62)
   (essai avec la sous-maille amortie près de la paroi, « Suites de la
   comparaison »).
 - Traînée induite juste ; frottement de l'ordre de la plaque plane.
-- Décollement aux arêtes vives à 90° capté (marche : x_r à 8 %).
-- Raffinement : grilles et couches imbriquées jusqu'à ×16, cohérentes avec
+- Décollement aux arêtes vives capté, à 90° (marche : recollement à 4 % au
+  premier nœud) comme à 35°.
+- Raffinement : grilles et couches imbriquées jusqu'à ×32, cohérentes avec
   la grille uniforme équivalente à quelques dixièmes de pour cent, 5 à 10
   fois moins chères.
 - Calcul reproductible au bit près, conservation et ordre 2 vérifiés pour
@@ -847,39 +1005,42 @@ n'est pas jugé à L = 136.
 
 ### Limites
 
-- **Traînée trop forte** : 1,3 fois la mesure sur TR-1208, 1,6 à 2,2 fois
-  sur l'aile infinie à 128 mailles. Elle existe sans frottement : perte de
-  pression totale numérique au bord d'attaque et là où la paroi croise une
-  rangée de nœuds, puis couche lente de 3 à 4 mailles. Elle décroît en
-  affinant.
-- **Pas de décollement sur paroi lisse** : ni décrochage de bord de fuite
-  (Cz plafonne à 1,7–1,8), ni lunette d'Ahmed à 35° par défaut. La hauteur
-  de raccord $h = 2$ mailles vaut $\delta$ ou plus sur l'essentiel d'une
-  aile ($y^+(h) \approx 2000$ à 5000) ; le critère
-  $\beta_h = h\,(dp/ds)^+/\tau_p$ vaut 4 à 26 sur l'extrados dès 4° : la
-  loi d'équilibre y est fausse, et la couche $[0, h]$ devient un filet
-  presque glissant que le gradient adverse n'arrête pas. Il faudrait une
-  dizaine de mailles dans la couche limite au bord de fuite (de l'ordre de
-  500 mailles par corde), soit 3 à 6 niveaux de plus. Aucune loi essayée
-  (Townsend–Mellor, TBLE) ne corrige ce défaut sans dégrader l'attaché.
-- **Cf de la marche 2 à 3 fois trop élevé en aval du recollement**
-  (viscosité de Spalart–Allmaras de la couche cisaillée).
-- **Corps d'Ahmed** : régime faux à 35° par défaut ; culot 2,4 fois trop
-  aspirant à 25° ; option d'arête convexe non validée à L = 136.
-- **Surfels** : pertes de pression totale au point d'arrêt et au bord
-  d'attaque avec le modèle de turbulence ; option désactivée.
+- **Traînée trop forte** : 1,3 fois la mesure sur TR-1208, 2 à 3 fois sur
+  l'aile infinie à 64 mailles par corde. Elle existe sans frottement : perte de
+  pression totale numérique au bord d'attaque, puis couche lente de 3 à 4
+  mailles. Elle décroît en affinant.
+- **Décrochage incomplet** : le maximum est juste, mais la chute est trop douce
+  (1,51 contre 1,0 à 1,2 à 18°), sans reflux à la paroi, et non convergée en
+  maillage. Le plancher du glissement en est la cause ; les deux critères
+  essayés pour le retirer ne suffisent pas ou dégradent l'attaché. La hauteur
+  de raccord $h = 2$ mailles est de l'ordre de $\delta$ : $\delta/h$ vaut 1,4
+  à 2,5 derrière le pic d'aspiration. La loi d'équilibre y est employée hors
+  de la couche interne, où elle est établie.
+- **Frottement en aval du recollement de la marche** : il se relève 2,2 h trop
+  tard ; cause non trouvée.
+- **Frottement transmis de la plaque** 13 % au-dessus de celui de la loi.
+- **Corps d'Ahmed** : Cx 1,13 à 1,18 fois la mesure à 25° et 1,25 à 1,33 fois à
+  35°, surtout par le blocage de la veine ; avant légèrement trop aspirant.
+- **Surfels** : plus justes que Bouzidi en laminaire, moins en turbulent
+  (traînée de l'aile 2,5 fois plus forte) ; options désactivées.
+- **Vitesse du réseau** : la portance change de 2 à 8 % entre $U = 0{,}1$ et
+  0,05, par erreur de discrétisation de la couche limite.
+- **Demi-précision et raffinement** : l'arrondi entretient une oscillation aux
+  raccords ; sur la plaque raffinée, les relevés instantanés de θ sont à ±15 %.
+  Moyenner dans le temps, ou passer en simple précision.
 - **Placement** : la portance varie de ±3 % à ×4 selon la position du bord
   de fuite dans la maille ; à moyenner sur plusieurs `--decalage`.
-- **Raccords** : une grille qui coupe la maquette fausse l'écoulement
-  (couplage par les moments non conservatif, −23 % de portance sur
-  TR-1208 avec les grilles du bord d'attaque) ; le bilan sur boîte n'est pas
-  exploitable avec `--raff-auto`. La troisième couche pariétale (×16) n'est
-  sûre qu'avec l'épaisseur de 1/8 de corde.
+- **Raccords** : le couplage par les moments n'est pas conservatif. Une grille
+  qui coupe la maquette ne fausse plus l'écoulement comme avant (TR-1208 avec
+  grilles du bord d'attaque : portance +5 %, au lieu de −23 %), mais `--ba` et
+  `--bf` restent des essais. La troisième couche pariétale (×16) n'est sûre
+  qu'avec une épaisseur de 1/8 de corde.
 - **Physique absente** : transition libre en 3D, décollement laminaire,
   correction de blocage 3D, sol mobile avec raffinement, compressibilité
   (modèle isotherme, Ma ≲ 0,3 avec correction).
-- **Damier au calage ½** : mode pair–impair au premier nœud quand la paroi
-  est à mi-chemin entre deux rangées de nœuds ; non corrigé.
+- **Mode pair–impair à mi-maille** : éteint au premier rang, il en reste une
+  trace au deuxième (au plus 0,06 U sur la marche). Il ne concerne que les
+  parois planes posées exactement à mi-maille.
 
 ## Références
 
@@ -900,6 +1061,7 @@ Références citées dans le code ou le README.
 - Driver D.M., Seegmiller H.L. (1985), *AIAA J.* 23 — marche descendante.
 - Fares E. (2006) — PowerFLOW.
 - Geier M. et al. (2015) — collision par cumulants.
+- Griffin K.P., Fu L., Moin P. (2021) — épaisseur de couche limite locale.
 - Hickel S. et al. (2013) ; Larsson J. et al. (2016), *Mech. Eng. Rev.* 3 —
   lois de paroi pour la simulation des grandes échelles.
 - Hosseini S.A., Darabiha N., Thévenin D. (2020) — défaut cubique.
@@ -908,6 +1070,7 @@ Références citées dans le code ou le README.
 - Johansen S.T., Wu J., Shyy W. (2004), *Int. J. Heat Fluid Flow* 25 —
   filtre de maille.
 - Kawai S., Larsson J. (2012), *Phys. Fluids* 24 — relevé de la loi de paroi.
+- Ladd A.J.C. — terme de paroi mobile du rebond.
 - Ladson C.L. (1988), NASA TM-4074 — NACA 0012.
 - Lagrava D. et al. (2012) — raffinement multi-domaines en LBM.
 - Lienhart H., Becker S. (2003) ; Lienhart et Schenk — profils LDA du
@@ -918,6 +1081,8 @@ Références citées dans le code ou le README.
 - Mellor G.L. (1966) ; Townsend A.A. (1961) — couche interne avec gradient.
 - NASA Turbulence Modeling Resource (TMR), NACA 0012.
 - Park G.I., Moin P. (2014) — modèle de paroi hors équilibre.
+- Ponsin J., Lozano C. (2025), *Phys. Fluids* 37 — contrainte pariétale imposée
+  par le glissement du rebond.
 - Schiller L., Naumann A. ; Clift R. et al. — traînée de la sphère.
 - Schneider (1951), NACA TR-1208 — aile en flèche de 45°, allongement 8,02.
 - Spalart P.R., Allmaras S.R. (1992) — modèle à une équation.

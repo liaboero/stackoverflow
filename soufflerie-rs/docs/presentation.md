@@ -82,15 +82,15 @@ au-delà de 5 %.
    couche limite est résolue ou modélisée.
 3. *Maillage et durée* : résolution L (mailles par longueur de
    référence), grilles imbriquées ×2 à ×8, couches pariétales, contour de
-   la maquette STL (liens de Bouzidi par défaut, les plus justes ; surfels
-   ou surfels + miroir pour comparer avec une paroi volumique à la
-   PowerFLOW, moins justes aujourd'hui), précision des nombres, durée en
+   la maquette STL (liens de Bouzidi par défaut, les plus justes ; surfels,
+   seuls, avec miroir ou avec reconstruction, pour comparer avec une paroi
+   volumique à la PowerFLOW, moins justes aujourd'hui en turbulent), précision des nombres, durée en
    temps convectifs t* = tU/L.
 
 Sous les réglages, le **coût estimé** : mailles de chaque grille, mémoire du
-GPU, durée de la mise en place et du calcul. Au-delà de 40 M mailles en
-demi-précision (20 M en simple) ou de 6,5 Go, le lancement demande
-confirmation.
+GPU, durée de la mise en place et du calcul. Au-delà de 4 Go de mailles
+(≈ 66 M en demi-précision, 41 M en simple) ou de 6,5 Go au total, le
+lancement demande confirmation.
 
 **Préréglages** (coûts mesurés sur l'aile AR 4 du banc, GTX 1070) :
 
@@ -168,7 +168,7 @@ Options principales de `run3d` :
 | `--turb auto\|sa\|off`, `--xtr 0.3` | turbulence et loi de paroi ; transition imposée |
 | `--t 40 --avg 15` | durée et fenêtre de moyenne (temps convectifs) |
 | `--envergure f.csv`, `--xref` | répartition en envergure ; point du moment de tangage |
-| `--sol h` | sol mobile (véhicules ; pas encore avec le raffinement) |
+| `--sol h` | sol glissant, garde au sol h (véhicules ; pas encore avec le raffinement) |
 | `--fp32 1` | simple précision (demi-précision par défaut) |
 | `--image vue.ppm`, `--coupe c.ppm` | vue 3D, coupe de vorticité |
 
@@ -184,7 +184,7 @@ Les principaux :
   fixé, comparaison maille par maille à une référence ;
 - `aile_infinie` : NACA 0012 d'envergure infinie à Re = 6·10⁶ contre les
   mesures de Ladson et la NASA TMR, avec de nombreux relevés ;
-- `ahmed` : corps d'Ahmed 25° et 35° sur sol mobile ;
+- `ahmed` : corps d'Ahmed 25° et 35° près du sol ;
 - `marche` : marche descendante de Driver et Seegmiller ;
 - `plaque3d` : couche limite turbulente d'une plaque plane ;
 - `decrochage2d`, `decamber2d` : balayages 2D par couplage Newton.
@@ -203,51 +203,54 @@ processeur et GPU (10⁻⁵), sphère 3D, maquettes STL et parois minces,
 conservation et ordre de convergence des surfels, correction du défaut
 cubique du D3Q19, couche limite intégrale, géométrie.
 
-**Cas de référence 3D et écarts aux mesures** (état actuel, sans facteur de
-recalage) :
+**Cas de référence 3D et écarts aux mesures** (sans facteur de recalage ;
+code du 12 décembre 2026, ou séries antérieures signalées dans la méthode) :
 
 | Cas | Résultat | Lecture |
 | --- | --- | --- |
 | Sphère, Re = 20 à 1000 | Cx à +0,5 à +14 % de Schiller–Naumann (D = 16) | correct à modéré ; l'écart décroît en affinant |
-| Aile NACA TR-1208 (flèche 45°), Re = 4·10⁶ | Cz +9 à 10 % sur la mesure, +3 à 6 % sur VSPAERO ; Cx boîte 1,3 fois la mesure | portance correcte, traînée trop forte |
+| Aile NACA TR-1208 (flèche 45°), Re = 4·10⁶ | à 8° : Cz +3 % sur la mesure, Cx 1,3 fois la mesure | portance correcte, traînée trop forte |
 | Aile rectangulaire AR 4, Re = 10⁶ | portance moyenne sur le placement 0,269 à ×8 (VSPAERO 0,265) | correct |
-| Aile infinie NACA 0012, Re = 6·10⁶ | Cz à 0–5 % de Ladson de 0 à 8° ; Cx 1,6 à 2,2 fois la mesure | traînée trop forte |
-| Décrochage du NACA 0012 | pas de décrochage : Cz plafonne à 1,7–1,8 | faux |
-| Plaque plane turbulente | frottement à 10 % de la théorie ; couche limite 1,4 à 6 fois trop épaisse selon la résolution | partiel |
-| Marche de Driver et Seegmiller | recollement à 8 % de la mesure ; Cf aval 2 à 3 fois trop élevé | partiel |
-| Corps d'Ahmed 25° (L = 136) | Cx boîte 0,340 contre 0,285 (+19 %) | culot trop aspirant |
-| Corps d'Ahmed 35° | lunette collée, Cx 0,61 contre 0,26 ; une option corrige le régime (Cx 0,48 à L = 96), non validée | faux par défaut |
+| Aile infinie NACA 0012, Re = 6·10⁶ | Cz à +2 à +10 % de Ladson de 4 à 12° ; Cx 2 à 3 fois la mesure (64 mailles par corde) | portance correcte, traînée trop forte |
+| Décrochage du NACA 0012 | Cz max 1,61 à 1,62 à 17° (Ladson 1,61 à 1,63), convergé en maillage ; chute trop douce ensuite | maximum juste, après-décrochage faux |
+| Plaque plane turbulente | frottement de la loi à 3 % de la théorie, frottement transmis 17 % au-dessus ; couche limite 2,3 fois trop épaisse | partiel |
+| Marche de Driver et Seegmiller | recollement à 4 % de la mesure au premier nœud ; celui du frottement 2,2 h trop tard | partiel |
+| Corps d'Ahmed 25° (L = 136) | Cx 0,323 à 0,335 contre 0,285 ; soubassement et lunette justes | excès au culot, dû surtout au blocage de la veine |
+| Corps d'Ahmed 35° (L = 136) | Cx 0,324 à 0,347 contre ≈ 0,26 ; lunette décollée comme dans l'essai | bon régime, traînée trop forte |
 
-![Portance du NACA 0012 jusqu'au décrochage : la soufflerie suit Ladson et TMR jusqu'à 14°, puis plafonne sans décrocher](img/decrochage.svg)
+![Portance du NACA 0012 jusqu'au décrochage : la soufflerie atteint le maximum de Ladson à 17°, puis baisse moins vite que la mesure](img/decrochage.svg)
 
-*Le défaut principal en une figure : jusqu'à 14°, la portance suit la
-mesure de Ladson et le calcul de référence de la NASA (TMR) ; au-delà, elle
-plafonne au lieu de chuter à 18°.*
+*La soufflerie atteint la portance maximale mesurée par Ladson, au même angle.
+Au-delà, sa portance baisse en pente douce, là où la mesure chute à 18°.*
 
 > [!TIP]
-> **Fiable** : la portance en écoulement attaché, à quelques pour cent à
-> 10 % des références, et les tendances. Le décollement aux arêtes vives à
-> 90° est capté (marche).
+> **Fiable**
+> - La portance en écoulement attaché, à quelques pour cent à 10 % des
+>   références, et les tendances.
+> - La portance maximale d'un profil et son incidence.
+> - Le décollement aux arêtes vives (marche, lunette d'un véhicule).
 
 > [!WARNING]
 > **À utiliser avec prudence**
-> - La traînée reste 1,3 à 3 fois trop forte selon les cas : une perte
+> - La traînée reste 1,3 à 3 fois trop forte environ selon les cas : une perte
 >   numérique près de la paroi, qui décroît en affinant.
-> - Les écoulements décollés sur paroi lisse (décrochage de bord de fuite,
->   lunette d'Ahmed à 35°) ne sont pas captés.
+> - L'écoulement après le décrochage n'est pas bon : la chute de portance est
+>   trop faible et dépend du maillage.
+> - Pour un véhicule, garder une marge de veine d'au moins 0,6 fois sa
+>   longueur : une veine plus étroite augmente la traînée.
 
 > [!NOTE]
-> Plusieurs options (surfels, TBLE, k-ε RNG, VLES, arêtes convexes) sont
-> disponibles mais désactivées par défaut : elles n'ont pas passé la
-> validation.
+> Plusieurs options (surfels, TBLE, k-ε RNG, VLES, plancher β de la loi de
+> paroi) sont disponibles mais désactivées par défaut : elles n'ont pas passé
+> la validation, ou ne font pas mieux que le défaut.
 
 ## 5. Matériel
 
 Mise au point sur une NVIDIA GTX 1070 (8 Go) de portable. La plus grande
-grille utilisée (corps d'Ahmed, L = 136) fait 43 M mailles et 5,7 Go ; le
-calcul par défaut est en demi-précision (≈ 100 octets par maille avec
-toutes les grilles). Sur cette carte, les collisions atteignent la bande
-passante mémoire mesurée (≈ 200 Go/s), soit environ 900 à 1 700 millions de
+grille utilisée fait 53 M mailles ; le corps d'Ahmed à L = 136 en fait 43 M,
+dans 3,8 Go. Le calcul par défaut est en demi-précision, avec un seul jeu de
+populations (≈ 60 octets par maille ou moins, toutes grilles). Sur cette carte, les collisions atteignent la bande
+passante mémoire mesurée (≈ 200 Go/s), soit environ 900 à 1 900 millions de
 mises à jour de maille par seconde selon le cas.
 
 Installation, compilation sous Windows (chaîne GNU) et organisation du code :

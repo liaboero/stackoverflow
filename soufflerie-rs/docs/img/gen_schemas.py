@@ -4,7 +4,7 @@ python docs/img/gen_schemas.py  (depuis soufflerie-rs/)
 
 SVG autonomes, thème clair et sombre (prefers-color-scheme), palette de
 référence : bleu, orange, aqua. Les données des graphiques viennent du
-README (sections « Validation 3D » et « Décrochage »).
+README (sections « Validation 3D » et « Paroi mobile : masse volumique du nœud »).
 """
 import math
 import os
@@ -159,10 +159,10 @@ def bouzidi():
         b += L(xw - 3, y + 18, xs[1] + 4, y + 18, cls="b", w=2, mk="b")
         b += T(36, y + 5, lab, "tb")
         if q < 0.5:
-            f = "f_ī(x) = 2q f_i*(x) + (1 − 2q) f_i*(x − c_i) + 6w_i c_ī·u_w"
+            f = "f_ī(x) = 2q f_i*(x) + (1 − 2q) f_i*(x − c_i) + 6w_i ρ c_ī·u_w"
             n = "interpolation avant le rebond, entre x − c_i et x"
         else:
-            f = "f_ī(x) = [f_i*(x) + (2q − 1) f_ī*(x) + 6w_i c_ī·u_w] / 2q"
+            f = "f_ī(x) = [f_i*(x) + (2q − 1) f_ī*(x) + 6w_i ρ c_ī·u_w] / 2q"
             n = "interpolation après le rebond, entre x et x + c_i"
         b += T(450, y - 6, f, "tm")
         b += T(450, y + 16, n, "t2")
@@ -224,9 +224,9 @@ def couche():
         ("", "pente τ_p / (ν + ν_w)"),
         ("3.", "glissement du nœud :"),
         ("", "u_s = min(u_n, u_h) − pente · y_n,"),
-        ("", "plancher u_h − pente · h"),
-        ("4.", "relaxation : u_w += 0,1 (u_s − u_w)"),
-        ("5.", "Bouzidi en paroi mobile u_w"),
+        ("", "plancher u_h − pente · h si h ≥ 0,2 δ₉₉"),
+        ("4.", "u_w = moyenne de u_s + fluctuation de la loi"),
+        ("5.", "Bouzidi en paroi mobile u_w, ρ du nœud"),
     ]
     y = 104
     for a, s in lines:
@@ -463,9 +463,9 @@ def decrochage():
     X0, Y0, W, H = 70, 360, 560, 290
     fx = lambda a: X0 + a / 20 * W
     fy = lambda c: Y0 - (c + 0.1) / 2.0 * H
-    al = [0, 4, 8, 10, 12, 14, 15, 16, 17, 18, 19]
-    s64 = [-0.013, 0.458, 0.971, 1.115, 1.311, 1.534, 1.491, 1.621, 1.641, 1.706, 1.693]
-    s128 = [-0.013, 0.458, 0.899, 1.112, 1.317, 1.517, 1.591, 1.710, 1.790, 1.714, 1.765]
+    s64 = [(4, 0.452), (8, 0.962), (10, 1.095), (12, 1.293), (14, 1.452), (15, 1.321), (16, 1.560),
+           (17, 1.611), (18, 1.518), (19, 1.432), (20, 1.422)]
+    s128 = [(14, 1.426), (15, 1.449), (16, 1.574), (17, 1.620), (18, 1.508)]
     tmr = [(10, 1.091), (15, 1.546), (16, 1.62), (17, 1.67), (18, 1.69), (19, 1.60)]
     lad = [(0, 0, 0), (4, .43, .44), (8, .87, .89), (10, 1.07, 1.08), (12, 1.26, 1.27), (14, 1.44, 1.45),
            (15, 1.51, 1.53), (16, 1.57, 1.58), (17, 1.61, 1.63), (18, 1.0, 1.2)]
@@ -477,8 +477,8 @@ def decrochage():
         x = fx(a)
         b += f'<rect x="{x-5:.1f}" y="{fy(hi)-2:.1f}" width="10" height="{fy(lo)-fy(hi)+4:.1f}" rx="2" class="lnf" fill-opacity=".55"/>'
     b += series(tmr, "a", fx, fy)
-    b += series(list(zip(al, s64)), "o", fx, fy)
-    b += series(list(zip(al, s128)), "b", fx, fy)
+    b += series(s64, "o", fx, fy)
+    b += series(s128, "b", fx, fy)
     b += T(fx(18) - 8, fy(1.1) + 4, "Ladson : chute à 18°", "t2", "end")
     lgx, lgy = 90, 70
     b += L(lgx, lgy, lgx + 24, lgy, cls="b", w=2) + T(lgx + 30, lgy + 4, "soufflerie 3D, 128 mailles par corde", "t2")
