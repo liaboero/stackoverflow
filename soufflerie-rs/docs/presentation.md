@@ -168,7 +168,7 @@ Options principales de `run3d` :
 | `--turb auto\|sa\|off`, `--xtr 0.3` | turbulence et loi de paroi ; transition imposée |
 | `--t 40 --avg 15` | durée et fenêtre de moyenne (temps convectifs) |
 | `--envergure f.csv`, `--xref` | répartition en envergure ; point du moment de tangage |
-| `--sol h` | sol glissant, garde au sol h (véhicules ; pas encore avec le raffinement) |
+| `--sol h` | sol glissant, garde au sol h (véhicules ; avec `--raff`, les grilles s'y posent, mais pas avec les couches pariétales) |
 | `--fp32 1` | simple précision (demi-précision par défaut) |
 | `--image vue.ppm`, `--coupe c.ppm` | vue 3D, coupe de vorticité |
 
@@ -215,8 +215,8 @@ code du 12 décembre 2026, ou séries antérieures signalées dans la méthode) 
 | Décrochage du NACA 0012 | Cz max 1,61 à 1,62 à 17° (Ladson 1,61 à 1,63), convergé en maillage ; chute trop douce ensuite | maximum juste, après-décrochage faux |
 | Plaque plane turbulente | frottement de la loi à 3 % de la théorie, frottement transmis 17 % au-dessus ; couche limite 2,3 fois trop épaisse | partiel |
 | Marche de Driver et Seegmiller | recollement à 4 % de la mesure au premier nœud ; celui du frottement 2,2 h trop tard | partiel |
-| Corps d'Ahmed 25° (L = 136) | Cx 0,323 à 0,335 contre 0,285 ; soubassement et lunette justes | excès au culot, dû surtout au blocage de la veine |
-| Corps d'Ahmed 35° (L = 136) | Cx 0,324 à 0,347 contre ≈ 0,26 ; lunette décollée comme dans l'essai | bon régime, traînée trop forte |
+| Corps d'Ahmed 25° (veine large, L = 136 à 200 près du corps) | Cx 0,289 ± 0,008 en moyenne sur 14 grilles, contre 0,285 | juste en moyenne ; une grille seule à ± 0,03, lunette et culot se compensent en partie |
+| Corps d'Ahmed 35° (mêmes conditions) | Cx 0,32 ± 0,012 sur 9 grilles contre ≈ 0,26 ; lunette décollée comme dans l'essai | bon régime, traînée trop forte |
 
 ![Portance du NACA 0012 jusqu'au décrochage : la soufflerie atteint le maximum de Ladson à 17°, puis baisse moins vite que la mesure](img/decrochage.svg)
 

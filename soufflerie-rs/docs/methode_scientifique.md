@@ -599,7 +599,9 @@ vers environ 0,267 (VSPAERO en panneaux épais : 0,265).
   bords périodiques sont effacées : la portance de l'aile AR 4 ne varie que
   de 0,4 % quand la veine passe de 2 à 39 M mailles.
 - **Sol** (`--sol`) : réflexion spéculaire au plancher, c'est-à-dire un sol
-  glissant, et plafond glissant ; pas encore avec le raffinement local. C'est
+  glissant, et plafond glissant. Les grilles fines (boîtes seulement) s'y
+  posent : leur premier rang est dans le plan du sol, traité en plan de
+  symétrie exact. C'est
   la limite sans frottement d'un tapis qui défile à la vitesse amont. Le
   rebond sur une paroi mobile, employé d'abord (`SOUFFLERIE_SOL=mobile`),
   passe exactement à mi-maille et à la vitesse du fluide : un mode
@@ -960,6 +962,24 @@ cette dépression. À 25° et L = 96 :
 | extrapolé à Cp nul | 0 | ≈ 0,31 | ≈ 0,05 | ≈ 0,095 |
 | mesure | | 0,285 | 0,016–0,020 | 0,070–0,089 |
 
+**Calcul direct à faible blocage.** Avec des grilles fines posées sur le sol,
+marge 1 L (blocage 0,6 %, convergé à 0,002 près sur Cx) et L = 136 à 200 près
+du corps, en moyenne sur plusieurs grilles (± : erreur type) :
+
+| Cas | Grilles | Cx surface | C_K | C_S | C_B |
+| --- | --- | --- | --- | --- | --- |
+| 25° | 14 | 0,289 ± 0,008 | 0,014 | 0,121 | 0,104 |
+| 25°, mesure | | 0,285 | 0,016–0,020 | 0,140 | 0,070–0,089 |
+| 35° | 9 | 0,32 ± 0,012 | 0,016 | 0,140 | 0,117 |
+| 35°, mesure | | ≈ 0,26 | 0,016 | — | — |
+
+L'extrapolation est confirmée à 25°, avec une compensation entre lunette et
+culot. À 35°, ni le blocage ni la résolution n'expliquent l'excès. Une grille
+seule s'écarte de ± 0,03 selon la façon dont elle coupe la caisse : les
+tableaux précédents, sur une seule grille, portent cette incertitude. À
+L ≥ 272 et 25°, la lunette décolle à tort sur trois grilles sur quatre : la
+convergence n'est pas acquise au-delà de L = 200.
+
 En reportant ces écarts à L = 136, on attend Cx ≈ 0,295. **C'est une
 extrapolation, pas un calcul** : à 0,6 L de marge et L = 136, il faudrait 126 M
 mailles, hors de la carte. Ni la paroi du culot, ni les arêtes, ni le modèle de
@@ -1019,8 +1039,9 @@ ne change pas le culot.
 - **Frottement en aval du recollement de la marche** : il se relève 2,2 h trop
   tard ; cause non trouvée.
 - **Frottement transmis de la plaque** 13 % au-dessus de celui de la loi.
-- **Corps d'Ahmed** : Cx 1,13 à 1,18 fois la mesure à 25° et 1,25 à 1,33 fois à
-  35°, surtout par le blocage de la veine ; avant légèrement trop aspirant.
+- **Corps d'Ahmed** : dispersion de ± 0,03 sur Cx d'une grille à l'autre ; à
+  faible blocage, Cx moyen juste à 25° mais 1,2 fois la mesure à 35° ; lunette
+  à 25° qui décolle à tort à L ≥ 272.
 - **Surfels** : plus justes que Bouzidi en laminaire, moins en turbulent
   (traînée de l'aile 2,5 fois plus forte) ; options désactivées.
 - **Vitesse du réseau** : la portance change de 2 à 8 % entre $U = 0{,}1$ et
@@ -1036,7 +1057,7 @@ ne change pas le culot.
   `--bf` restent des essais. La troisième couche pariétale (×16) n'est sûre
   qu'avec une épaisseur de 1/8 de corde.
 - **Physique absente** : transition libre en 3D, décollement laminaire,
-  correction de blocage 3D, sol mobile avec raffinement, compressibilité
+  correction de blocage 3D, compressibilité
   (modèle isotherme, Ma ≲ 0,3 avec correction).
 - **Mode pair–impair à mi-maille** : éteint au premier rang, il en reste une
   trace au deuxième (au plus 0,06 U sur la marche). Il ne concerne que les

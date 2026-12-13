@@ -37,7 +37,9 @@ struct LinkParams {
     cn: u32,
     ox: u32,
     oy: u32,
-    oz: u32,
+    /// Rang (demi-mailles parentes) du plan z = 0 de la grille fine : 2 o_z,
+    /// ou −1 pour une grille posée sur le sol de la veine (z = −½).
+    oz2: i32,
     ng: u32,
     rx: u32,
     ry: u32,
@@ -67,18 +69,27 @@ struct LinkParams {
     tp: u32,
     tc: u32,
     phase: u32,
+    /// Sol de la grille parente : 0 sans, 1 à mi-maille sous le rang 0
+    /// (veine), 2 sur le rang 0 (grille fine posée sur le sol) ; `cgnd` :
+    /// grille fine posée sur le sol (son rang 0 est dans le plan du sol).
+    pgnd: u32,
+    cgnd: u32,
+    /// Sol compté comme paroi par Spalart–Allmaras (ν̃ impair par rapport à lui).
+    sapar: u32,
+    pad: u32,
 }
 
 const LINK_WGSL: &str = "
 struct L {
   pnx: u32, pny: u32, pnz: u32, pn: u32,
   cnx: u32, cny: u32, cnz: u32, cn: u32,
-  ox: u32, oy: u32, oz: u32, ng: u32,
+  ox: u32, oy: u32, oz2: i32, ng: u32,
   rx: u32, ry: u32, rz: u32, margin: u32,
   sa: u32, alpha: f32, nu_p: f32, nu_c: f32,
   cbnx: u32, cbny: u32, cbnz: u32, cbcoord: u32,
   pbnx: u32, pbny: u32, pbnz: u32, pbcoord: u32,
   pwm: u32, tp: u32, tc: u32, phase: u32,
+  pgnd: u32, cgnd: u32, sapar: u32, pad: u32,
 };
 @group(0) @binding(0) var<uniform> P: L;
 const CV1_3 = 357.911;
@@ -122,6 +133,15 @@ fn common() -> String {
             .map(|i| {
                 let c = C3[i];
                 C3.iter().position(|d| d[0] == -c[0] && d[1] == -c[1] && d[2] == -c[2]).unwrap().to_string()
+            })
+            .collect(),
+    );
+    // Image de chaque direction par rapport au plan du sol (c_z opposé).
+    let mir = list(
+        (0..19)
+            .map(|i| {
+                let c = C3[i];
+                C3.iter().position(|d| d[0] == c[0] && d[1] == c[1] && d[2] == -c[2]).unwrap().to_string()
             })
             .collect(),
     );
@@ -174,6 +194,7 @@ const CY = array<i32, 19>({cy});
 const CZ = array<i32, 19>({cz});
 const W = array<f32, 19>({w});
 const OP = array<u32, 19>({op});
+const MIR = array<u32, 19>({mir});
 {hs}
 fn moments(f: array<f32, 19>) -> Mom {{
   var rho = 0.0;
@@ -364,7 +385,10 @@ const PRE: &str = "
 @group(0) @binding(9) var<storage, read> pq: array<f32>;
 @group(0) @binding(10) var<storage, read> putau: array<f32>;
 // Rang d'une maille de la grille parente (boîte, ou couche par blocs).
-fn pcell(x: i32, y: i32, z: i32) -> u32 {
+// Sous le sol (z = −1), une population sortante est rangée (en place) au rang
+// replié, pnz − 1.
+fn pcell(x: i32, y: i32, z0: i32) -> u32 {
+  let z = select(z0, z0 + i32(P.pnz), z0 < 0 && P.pgnd != 0u);
   let q = vec3<u32>(clamp(vec3<i32>(x, y, z), vec3<i32>(0), vec3<i32>(i32(P.pnx), i32(P.pny), i32(P.pnz)) - vec3<i32>(1)));
   if (P.pbnx == 0u) { return q.x + P.pnx * (q.y + P.pny * q.z); }
   let s = pblk[(q.x >> 3u) + P.pbnx * ((q.y >> 3u) + P.pbny * (q.z >> 3u))];
@@ -441,11 +465,18 @@ fn pre_f(x: i32, y: i32, z: i32, solid: u32) -> Mom {
       } else {
         f[i] = (fj + (2.0 * q - 1.0) * LDpf(i, x, y, z) + corr) / (2.0 * q);
       }
+    } else if (P.pgnd == 1u && z == 0 && CZ[i] > 0) {
+      // Sol glissant de la veine (z = −½), comme `ground_code`.
+      f[i] = LDpf(MIR[i], x - CX[i], y - CY[i], z);
     } else if (((solid >> i) & 1u) != 0u) {
       f[i] = LDpf(OP[i], x, y, z);
     } else {
       f[i] = LDpf(i, x - CX[i], y - CY[i], z - CZ[i]);
     }
+  }
+  // Rang dans le plan du sol glissant : symétrie (voir `sol_noeud_code`).
+  if (P.pgnd == 2u && z == 0) {
+    for (var i = 0u; i < 19u; i++) { if (CZ[i] > 0) { f[i] = f[MIR[i]]; } }
   }
   return moments(f);
 }
@@ -491,18 +522,24 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
   if (k >= arrayLength(&pnode) / 4u) { return; }
   let x = pnode[4u * k];
   let y = pnode[4u * k + 1u];
-  let z = pnode[4u * k + 2u];
+  // Nœud sous le sol : image du nœud symétrique (u_z, Π_xz, Π_yz opposés).
+  let z0 = pnode[4u * k + 2u];
+  let z = select(z0, select(-1, 0, P.pgnd == 2u) - z0, z0 < 0);
+  let s = select(1.0, -1.0, z0 < 0);
   // Deux jeux : populations d'avant le pas de la grille parente (l'autre
   // jeu) et ν̃ d'après. En place, l'état d'avant le pas est écrasé : moments
   // relevés avant le pas (phase 0), mis à l'échelle après (phase 1).
   var m: Mom;
   if (EP_PRE && P.phase == 0u) {
     m = pre_f(x, y, z, u32(pnode[4u * k + 3u]));
+    m.a.w *= s; m.c.y *= s; m.c.z *= s;
   } else if (EP_PRE) {
     m = pre_scale(Mom(pm[3u * k], pm[3u * k + 1u], pm[3u * k + 2u]), x, y, z);
   } else {
     m = pre_scale(pre_f(x, y, z, u32(pnode[4u * k + 3u])), x, y, z);
+    m.a.w *= s; m.c.y *= s; m.c.z *= s;
   }
+  if ((!EP_PRE || P.phase != 0u) && P.sapar != 0u) { m.b.w *= s; }
   pm[3u * k] = m.a;
   pm[3u * k + 1u] = m.b;
   pm[3u * k + 2u] = m.c;
@@ -589,7 +626,7 @@ fn ghost(g: u32) {
   let z = c / (P.cnx * P.cny);
   let sx = stencil(i32(2u * P.ox + x));
   let sy = stencil(i32(2u * P.oy + y));
-  let sz = stencil(i32(2u * P.oz + z));
+  let sz = stencil(P.oz2 + i32(z));
   var m = Mom(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
   // Pochoir cubique s'il ne touche aucun nœud solide ; sinon linéaire sur
   // les seuls nœuds fluides, poids renormalisés (grille fine qui coupe la
@@ -612,7 +649,7 @@ fn ghost(g: u32) {
   } else {
     let lx = lin(i32(2u * P.ox + x));
     let ly = lin(i32(2u * P.oy + y));
-    let lz = lin(i32(2u * P.oz + z));
+    let lz = lin(P.oz2 + i32(z));
     var ws = 0.0;
     for (var k = 0; k < lz.n; k++) {
       for (var j = 0; j < ly.n; j++) {
@@ -725,7 +762,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
   if (pwall[pidx] >= 0xfffffffeu) { return; }
   let cx = 2u * (px - P.ox);
   let cy = 2u * (py - P.oy);
-  let cz = 2u * (pz - P.oz);
+  let cz = u32(2 * i32(pz) - P.oz2);
   let cidx = cid(cx, cy, cz);
   EP_PHASE
   var v = 0.0;
@@ -790,7 +827,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
 pub(crate) struct Link3 {
     ox: usize,
     oy: usize,
-    oz: usize,
+    oz2: i32,
+    /// Grille fine posée sur le sol.
+    sol: bool,
     ng: u32,
     /// Nœuds parents recopiés depuis la grille fine (et leurs positions).
     nr: u32,
@@ -851,6 +890,15 @@ impl Link3 {
     }
 
     pub(crate) fn new(parent: &Gpu3D, child: &Gpu3D, o: [usize; 3]) -> Link3 {
+        // Grille fine posée sur le sol : son rang 0 est dans le plan du sol
+        // (z = −½ de la veine, ou rang 0 d'une grille elle-même posée), sans
+        // face fantôme dessous.
+        let sol = child.sol_noeud;
+        let oz2: i32 = match (sol, parent.sol_noeud) {
+            (true, true) => 0,
+            (true, false) => -1,
+            _ => 2 * o[2] as i32,
+        };
         let d = &parent.device;
         let fp16 = parent.fp16;
         let (cnx, cny, cnz) = (child.nx, child.ny, child.nz);
@@ -864,7 +912,7 @@ impl Link3 {
         for z in (0..cnz).filter(|_| shell) {
             for y in 0..cny {
                 for x in 0..cnx {
-                    if x == 0 || y == 0 || z == 0 || x == cnx - 1 || y == cny - 1 || z == cnz - 1 {
+                    if x == 0 || y == 0 || (z == 0 && !sol) || x == cnx - 1 || y == cny - 1 || z == cnz - 1 {
                         ghosts.push((x + cnx * (y + cny * z)) as u32);
                     }
                 }
@@ -884,7 +932,13 @@ impl Link3 {
                 None => q[0] + parent.nx * (q[1] + parent.ny * q[2]),
             }
         };
-        let psolid = |p: [i32; 3]| parent.solid[prank(p)];
+        // Nœud sous le sol (z < 0) : celui de son image.
+        let image = |p: [i32; 3]| match p[2] {
+            z if z < 0 && parent.sol_noeud => [p[0], p[1], -z],
+            z if z < 0 => [p[0], p[1], -1 - z],
+            _ => p,
+        };
+        let psolid = |p: [i32; 3]| parent.solid[prank(image(p))];
         let cubic = |x2: i32| -> Vec<i32> {
             if x2 & 1 == 0 {
                 vec![x2 / 2]
@@ -907,7 +961,8 @@ impl Link3 {
         let mut gslot: Vec<u32> = Vec::new();
         for &c in &gpos {
             let c = c as usize;
-            let x2 = [2 * o[0] + c % cnx, 2 * o[1] + (c / cnx) % cny, 2 * o[2] + c / (cnx * cny)].map(|v| v as i32);
+            let x2 = [2 * o[0] + c % cnx, 2 * o[1] + (c / cnx) % cny, c / (cnx * cny)].map(|v| v as i32);
+            let x2 = [x2[0], x2[1], x2[2] + oz2];
             let s3 = x2.map(cubic);
             let mut solid = false;
             for &z in &s3[2] {
@@ -930,7 +985,8 @@ impl Link3 {
                         let k = *node_of.entry(p).or_insert_with(|| {
                             // Voisins solides d'où viennent les populations
                             // (comme `pwall[src] == SOLID` du shader).
-                            let mask = (0..19).filter(|&i| psolid([0, 1, 2].map(|a| p[a] - C3[i][a]))).fold(0u32, |m, i| m | 1 << i);
+                            let pi = image(p);
+                            let mask = (0..19).filter(|&i| psolid([0, 1, 2].map(|a| pi[a] - C3[i][a]))).fold(0u32, |m, i| m | 1 << i);
                             pnode.extend_from_slice(&p);
                             pnode.push(mask as i32);
                             (pnode.len() / 4 - 1) as u32
@@ -1088,8 +1144,24 @@ fn gz(g: u32) -> i32 { return 0; }
         pside[(w - 1u) * 18u + k - 1u] = {};
       }}
     }}
+    // Sol de la veine : sortantes vers le bas gardées au rang 0 (`out_ep`).
+    if (P.pgnd == 1u && pz == 0u) {{
+      let g0 = arrayLength(&pside) - (2u - P.tp) * 10u * P.pnx * P.pny + (px + P.pnx * py) * 5u;
+{}    }}
   }}",
-                    if parent.p16 { "unpack2x16float(pack2x16float(vec2<f32>(p[k] - W[k], 0.0)) & 0xffffu).x" } else { "p[k] - W[k]" }
+                    if parent.p16 { "unpack2x16float(pack2x16float(vec2<f32>(p[k] - W[k], 0.0)) & 0xffffu).x" } else { "p[k] - W[k]" },
+                    crate::gpu3d::EP_GROUND
+                        .iter()
+                        .enumerate()
+                        .map(|(n, k)| {
+                            let v = if parent.p16 {
+                                format!("unpack2x16float(pack2x16float(vec2<f32>(p[{k}] - W[{k}], 0.0)) & 0xffffu).x")
+                            } else {
+                                format!("p[{k}] - W[{k}]")
+                            };
+                            format!("      pside[g0 + {n}u] = {v};\n")
+                        })
+                        .collect::<String>()
                 ),
             )
         } else {
@@ -1102,6 +1174,9 @@ fn gz(g: u32) -> i32 { return 0; }
         let pull = "for (var i = 0u; i < 19u; i++) {
       let s = vec3<i32>(i32(cx) - CX[i], i32(cy) - CY[i], i32(cz) - CZ[i]);
       f[i] = LDcs(i, s.x, s.y, s.z);
+    }
+    if (P.cgnd != 0u && cz == 0u) {
+      for (var i = 0u; i < 19u; i++) { if (CZ[i] > 0) { f[i] = f[MIR[i]]; } }
     }
     m = moments(f);";
         let fluid = if ep {
@@ -1119,8 +1194,8 @@ fn gz(g: u32) -> i32 { return 0; }
             pull.to_string()
         };
         let restrict_src = RESTRICT.replace("EP_PHASE", phase).replace("EP_SIDE", &side).replace("EP_FLUID", &fluid);
-        let pidw = "fn pidw(x: i32, y: i32, z: i32) -> u32 { return pid(u32(x), u32(y), u32(z)); }
-fn cidr(x: i32, y: i32, z: i32) -> u32 { return cid(u32(x), u32(y), u32(z)); }
+        let pidw = "fn pidw(x: i32, y: i32, z: i32) -> u32 { return pid(u32(x), u32(y), u32(select(z, z + i32(P.pnz), z < 0))); }
+fn cidr(x: i32, y: i32, z: i32) -> u32 { return cid(u32(x), u32(y), u32(select(z, z + i32(P.cnz), z < 0))); }
 ";
         let restrict = module(
             "restrict3d",
@@ -1162,21 +1237,25 @@ fn cidr(x: i32, y: i32, z: i32) -> u32 { return cid(u32(x), u32(y), u32(z)); }
                 mapped_at_creation: false,
             })
         };
-        let half = [(cnx - 1) / 2, (cny - 1) / 2, (cnz - 1) / 2];
+        let half = [(cnx - 1) / 2, (cny - 1) / 2];
+        // Rangs z de la grille parente : jusqu'au sol, ou la marge.
+        let pz1 = (oz2 + cnz as i32 - 1) / 2 - MARGIN as i32;
+        let pz0 = if sol { 0 } else { (o[2] + MARGIN) as i32 };
         // Nœuds parents recopiés : la boîte moins sa marge ; avec une couche
         // pariétale, seulement ceux dont le nœud fin est loin de ses mailles
         // fantômes (`band_deep`).
         let (pnx, pny) = (parent.nx, parent.ny);
         let mut rl: Vec<u32> = Vec::new();
-        for hz in MARGIN..=half[2] - MARGIN {
+        for pz in pz0..=pz1 {
+            let fz = (2 * pz - oz2) as usize;
             for hy in MARGIN..=half[1] - MARGIN {
                 for hx in MARGIN..=half[0] - MARGIN {
                     let keep = match child.band_deep.as_ref() {
-                        Some(d) => d[child.sparse.as_ref().map_or(2 * hx + cnx * (2 * hy + cny * 2 * hz), |m| m.id(2 * hx, 2 * hy, 2 * hz))],
+                        Some(d) => d[child.sparse.as_ref().map_or(2 * hx + cnx * (2 * hy + cny * fz), |m| m.id(2 * hx, 2 * hy, fz))],
                         None => true,
                     };
                     if keep {
-                        rl.push(((o[0] + hx) + pnx * ((o[1] + hy) + pny * (o[2] + hz))) as u32);
+                        rl.push(((o[0] + hx) + pnx * ((o[1] + hy) + pny * pz as usize)) as u32);
                     }
                 }
             }
@@ -1198,7 +1277,8 @@ fn cidr(x: i32, y: i32, z: i32) -> u32 { return cid(u32(x), u32(y), u32(z)); }
             rl_pos,
             ox: o[0],
             oy: o[1],
-            oz: o[2],
+            oz2,
+            sol,
             ng,
             nr,
             rmom: mk("restrict_mom3d", if ep { 48 * nr as u64 } else { 16 }, wgpu::BufferUsages::STORAGE),
@@ -1274,7 +1354,7 @@ fn cidr(x: i32, y: i32, z: i32) -> u32 { return cid(u32(x), u32(y), u32(z)); }
                 cn: c.n as u32,
                 ox: self.ox as u32,
                 oy: self.oy as u32,
-                oz: self.oz as u32,
+                oz2: self.oz2,
                 ng: self.ng,
                 rx: self.nr,
                 ry: 1,
@@ -1296,6 +1376,10 @@ fn cidr(x: i32, y: i32, z: i32) -> u32 { return cid(u32(x), u32(y), u32(z)); }
                 tp: 1 - pc as u32,
                 tc: 1 - cc as u32,
                 phase: a as u32,
+                pgnd: p.ground as u32 + 2 * p.sol_noeud as u32,
+                cgnd: self.sol as u32,
+                sapar: (p.sa && !p.keps && crate::gpu3d::sol_paroi()) as u32,
+                pad: 0,
             };
             p.queue.write_buffer(buf, 0, bytemuck::bytes_of(&lp));
         }

@@ -259,13 +259,13 @@ simple, 1,175 en demi.
 | Tampon | Contenu | Taille |
 | --- | --- | --- |
 | populations | un jeu de 19 valeurs de 16 bits (deux avec `SOUFFLERIE_EP=0`) | 40 octets par maille (80) |
-| sortantes gardées (en place) | 18 valeurs par maille pariétale, 5 par maille des faces de la veine | ≈ 72 octets par maille pariétale |
+| sortantes gardées (en place) | 18 valeurs par maille pariétale, 5 par maille des faces de la veine (deux jeux, un par parité, au sol et au plafond) | ≈ 72 octets par maille pariétale |
 | `macroBuf` | (u_x, u_y) et (u_z, ρ − 1) en flottants 16 bits (`vec4<f32>` avec `SOUFFLERIE_MACRO16=0`) | 8 octets par maille (16) |
 | `wall` | type de maille : fluide, solide (`0xffffffff`), fantôme (`0xfffffffe`), recouverte (`0xfffffffd`), ou rang pariétal | 4 octets |
 | `plain` | masque d'un bit des mailles fluides ordinaires | 1 bit |
 | ν̃, ou k et ε par paires, plus ν_t filtré en VLES | modèle de turbulence | k-ε : 8 octets de plus que SA ; VLES : 4 de plus |
 | `qa`, `ca` | 18 fractions de Bouzidi et 18 normales codées (octaèdre) par maille pariétale | 144 octets par maille pariétale |
-| `utau` | u_τ, vitesse de glissement (3), vitesse de transpiration, ν de la couche pariétale, moyennes relaxées de la loi, état du relevé de δ | 68 octets par maille pariétale |
+| `utau` | u_τ, vitesse de glissement (3), vitesse de transpiration, ν de la couche pariétale, moyennes relaxées de la loi, état du relevé de δ | 68 octets par maille pariétale (92 avec `SOUFFLERIE_PAROI_LIEN`) |
 | `force` | échange de quantité de mouvement par maille pariétale | 16 octets |
 
 Ordre de grandeur, toutes grilles : environ 60 octets par maille en
@@ -508,6 +508,7 @@ Aucune n'est nécessaire au calcul par défaut. Principales :
 | `SOUFFLERIE_SURFELS_MIROIR=1`, `SOUFFLERIE_SURFELS_RECON=1` | rebond miroir ; reconstruction linéaire (implique le miroir) |
 | `SOUFFLERIE_ARETE_CONVEXE=0` (ou un angle) | ôte la paroi adhérente près des arêtes convexes franchies (ou change l'angle minimal) |
 | `SOUFFLERIE_PLANCHER=partout\|beta` | plancher du glissement partout (ancien défaut), ou seulement où β ≤ 1 ; défaut : où h ≥ 0,2 δ₉₉ |
+| `SOUFFLERIE_PAROI_LIEN=1\|partout` | vitesse de paroi prise au point où chaque lien coupe la paroi, là où la couche limite n'est pas résolue, ou partout (désactivée) |
 | `SOUFFLERIE_DELTA_PAS` | pas entre deux recherches de δ₉₉ (16) |
 | `SOUFFLERIE_RHO_PAROI=0`, `SOUFFLERIE_COUCHE_LOI=0` | anciens calculs : paroi mobile à ρ = 1 ; ν̃ transporté sous h |
 | `SOUFFLERIE_SOL=mobile`, `SOUFFLERIE_SOL_PAROI=0` | ancien sol (rebond sur paroi mobile) ; sol ignoré par Spalart–Allmaras |

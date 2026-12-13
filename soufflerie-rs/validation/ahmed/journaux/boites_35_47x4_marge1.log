@@ -1,0 +1,81 @@
+Ahmed 35° · L = 47 mailles (h = 22.21 mm) · veine 564×282×141 = 22.4 M mailles ≈ 2.1 Go · blocage 0.6 % · 43168 triangles
+NVIDIA GeForce GTX 1070 (Vulkan) · τ₀ = 0.500005 · liens de paroi 3607
+  grille fine 1 (×2, L = 94) : 295×133×80 = 3.1 M mailles, x 136.0..283.0, z dès -0.50
+  grille fine 2 (×4, L = 188) : 445×187×119 = 9.9 M mailles, x 148.0..259.0, z dès -0.50
+  35.5 M mailles en tout, 68.3 M mises à jour par pas de la veine
+Arête du toit (réseau) : x = 203.51, z = 14.72 ; culot x = 211.70
+t* = 1.2 · 0 s · 87962 M mailles/s
+t* = 2.2 · 1 s · 86433 M mailles/s
+t* = 3.2 · 1 s · 84490 M mailles/s
+t* = 4.2 · 2 s · 85486 M mailles/s
+t* = 5.2 · 2 s · 85643 M mailles/s
+t* = 6.2 · 2 s · 85105 M mailles/s
+t* = 7.2 · 3 s · 85427 M mailles/s
+t* = 8.2 · 631 s · 418 M mailles/s
+t* = 9.2 · 707 s · 418 M mailles/s
+t* = 10.2 · 784 s · 418 M mailles/s
+t* = 11.2 · 865 s · 416 M mailles/s
+t* = 12.2 · 952 s · 411 M mailles/s
+t* = 13.2 · 1034 s · 410 M mailles/s
+t* = 14.2 · 1110 s · 410 M mailles/s
+t* = 15.2 · 1191 s · 409 M mailles/s
+t* = 16.2 · 1267 s · 410 M mailles/s
+
+== Ahmed 35°, L = 47, Re = 2.780e6, 16 t* (moyenne sur 8 t*, 16 relevés), 1284 s
+Surface (caisse seule) : Cx = 0.3072 · C_K avant 0.0133 · C_S lunette 0.1324 · C_B culot 0.1119 · pression ailleurs 0.0018 · frottement 0.0478 · C_R = Cx − C_K − C_S − C_B = 0.0496 (non relevé 0.87 %)
+p∞ (section amont) : Cp = 0.0043 par rapport à ρ = 1 · Cp au point d'arrêt 1.014
+Pieds (surface) : Cx 0.0191, dont [0.0090, 0.0090, 0.0107] au-dessus de la face basse des boîtes (z = [-22, -22, -28] mm)
+Échange de quantité de mouvement (caisse et pieds) : Cx = 0.3629
+Boîte ±0.1 L : Cx = 0.3111 (pieds compris), 0.3021 sans le haut des pieds (grille 2)
+Boîte ±0.2 L : Cx = 0.3065 (pieds compris), 0.2974 sans le haut des pieds (grille 2)
+Boîte ±0.3 L : Cx = 0.3130 (pieds compris), 0.3023 sans le haut des pieds (grille 1)
+Histoire de la boîte ±0.1 L (pieds compris, tous les ½ t*) : [0.319, 0.318, 0.317, 0.307, 0.310, 0.311, 0.307, 0.312, 0.307, 0.308, 0.311, 0.309, 0.306, 0.312, 0.311, 0.312]
+Boîte extrapolée à volume nul, sans les pieds : Cx = 0.2998
+Profils U (plan de symétrie) : écart moyen |ΔU|/Ub par station (x depuis le culot, mm) ; ± : points en retour mesurés − calculés
+  global x=-1463: 0.003 (29 pts, ±0)
+  global x=-1263: 0.007 (29 pts, ±0)
+  global x=-1163: 0.010 (29 pts, ±0)
+  global x=-1063: 0.009 (29 pts, ±0)
+  global x=-963: 0.002 (15 pts, ±0)
+  global x=-863: 0.005 (15 pts, ±0)
+  global x=-563: 0.003 (15 pts, ±0)
+  global x=-363: 0.006 (15 pts, ±0)
+  global x=-263: 0.008 (15 pts, ±0)
+  focus x=-243: 0.013 (4 pts, ±0)
+  focus x=-223: 0.014 (4 pts, ±0)
+  global x=-213: 0.009 (14 pts, ±0)
+  focus x=-203: 0.017 (4 pts, ±0)
+  focus x=-183: 0.027 (4 pts, ±0)
+  global x=-163: 0.027 (17 pts, ±0)
+  focus x=-163: 0.088 (8 pts, ±0)
+  focus x=-143: 0.075 (10 pts, ±2)
+  focus x=-123: 0.046 (14 pts, ±3)
+  global x=-113: 0.024 (23 pts, ±1)
+  focus x=-103: 0.035 (16 pts, ±1)
+  focus x=-83: 0.041 (18 pts, ±1)
+  global x=-63: 0.034 (29 pts, ±1)
+  focus x=-63: 0.057 (19 pts, ±0)
+  focus x=-43: 0.076 (20 pts, ±0)
+  focus x=-23: 0.079 (21 pts, ±1)
+  global x=-13: 0.052 (36 pts, ±2)
+  focus x=-3: 0.074 (23 pts, ±1)
+  focus x=17: 0.072 (19 pts, ±2)
+  global x=37: 0.088 (45 pts, ±2)
+  focus x=37: 0.095 (19 pts, ±2)
+  global x=87: 0.109 (45 pts, ±2)
+  focus x=87: 0.119 (19 pts, ±1)
+  global x=137: 0.107 (45 pts, ±1)
+  global x=187: 0.110 (45 pts, ±4)
+  global x=237: 0.111 (45 pts, ±6)
+  global x=287: 0.095 (45 pts, ±11)
+  global x=337: 0.069 (45 pts, ±0)
+  global x=437: 0.055 (45 pts, ±0)
+  global x=537: 0.056 (45 pts, ±0)
+  global x=637: 0.050 (45 pts, ±0)
+Écart moyen |ΔU|/Ub : tous 0.060 (982 pts) · au-dessus de la lunette 0.048 · sillage 0.086 → target/ahmed_fin/profils_35_L47.csv
+Bulle de culot (U < 0 à z = 130 mm, y = 0) jusqu'à x = 278 mm derrière le culot
+Soubassement, U (m/s) à z = 25 mm, y = 0 (x depuis l'avant) : x=-100:28.9 x=50:44.5 x=150:51.5 x=350:45.8 x=550:43.7 x=800:44.3 x=1000:45.6 x=1061:44.2
+Soubassement, Cp / Cp0 / ν̃/ν à z = 25 mm, y = 0 : x=-100:0.48/1.01/60 x=50:-0.27/1.01/37 x=150:-0.64/1.02/155 x=350:-0.30/1.01/181 x=550:-0.19/1.00/198 x=800:-0.24/0.99/205 x=1000:-0.32/0.98/206 x=1061:-0.24/0.98/193
+Sol amont, U/U∞ aux rangs 0–3 (x depuis le nez) : x=-3592mm:[1.00 1.00 1.00 1.00] ν̃/ν 2 ; x=-2748mm:[1.00 1.00 1.00 1.00] ν̃/ν 1 ; x=-1837mm:[1.00 1.00 1.00 1.00] ν̃/ν 3 ; x=-904mm:[0.98 0.98 0.98 0.98] ν̃/ν 16 ; x=-371mm:[0.90 0.90 0.90 0.90] ν̃/ν 68 ;
+Veine, Cp plafond / bord latéral (x depuis le nez) : x=-1000:-0.004/-0.004 x=-500:-0.005/-0.005 x=0:-0.006/-0.006 x=500:-0.006/-0.006 x=1044:-0.008/-0.006 x=1544:-0.008/-0.007 x=2088:-0.007/-0.007
+Soubassement, débit / (U∞ · garde · largeur) : x=150:1.185 x=450:0.978 x=800:0.922 x=1000:0.983
