@@ -4441,6 +4441,17 @@ AR 4 à saumon plat (`banc3d ar4`), Cz boîte 0,2651 → 0,2643, Cx boîte 0,051
   L'écart est le même sur les boîtes ±0,1, 0,2 et 0,3 L : ce n'est pas
   l'arrondi des faces de la boîte. L'échange aux parois ne le suit pas.
   Cause non cherchée.
+- *Les trois mesures de la traînée ne s'accordent pas.* Réglages par défaut du
+  banc (L = 64, marge 0,5, 12 t*), avant → après correction :
+
+  | Cas | Surface, sans pieds | Échange aux parois, avec pieds | Boîte ±0,1 L, avec pieds |
+  | --- | --- | --- | --- |
+  | 25° | 0,358 → 0,350 | 0,398 → 0,445 | 0,421 → 0,484 |
+  | 35° | 0,369 → 0,356 | 0,404 → 0,442 | 0,414 → 0,466 |
+
+  Les pieds valent 0,022 : ils n'expliquent pas l'écart. Il faut savoir
+  laquelle croire avant de juger Cx à mieux que 0,05 sur ces grilles. Profils
+  0,127 → 0,123 (25°) et 0,086 → 0,087 (35°).
 - Au cas léger, le Cx monte (0,306 → 0,387, blocage 3,4 %) et s'éloigne de la
   mesure. La correction est jugée sur l'indépendance à la grille, pas sur la
   proximité de la mesure.
