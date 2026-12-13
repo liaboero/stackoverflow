@@ -2719,19 +2719,67 @@ paroi dans la tranche mesurée) :
 | 4° : Cz | 0,465 | 0,474 | 0,453 | 0,43–0,44 |
 
 Frottement seul de la surface à 64 mailles, 0° : 0,0062, plausible pour
-une plaque turbulente des deux côtés (0,006 à 0,007). À 0°, raffiner le nez
-seul (x/c < 0,1) rend le même gain : 0,0130 en 128, 0,0102 en 256. À 4°
-non (0,0151 en 256) : le reste de l'extrados compte aussi. Une couche
+une plaque turbulente des deux côtés (0,006 à 0,007). Le nez seul raffiné
+(x/c < 0,1) donne 0,0102 à 0° et 0,0151 à 4° en 256, chiffres sans valeur de
+preuve (réserve ci-dessous). Une couche
 uniforme à 128 mailles par corde ne suffit donc pas, et même à 256 il
 reste 35 à 50 % d'excès.
 
-**Réserve : un raccord qui coupe la paroi fausse le bilan.** Zone ×16
-arrêtée à x/c = 0,35 : Cx 0,0078 à 0° et 0,0071 à 4°, contre 0,0109 et
-0,0124 pour la couche entière, alors que la perte de pression totale est
-la même jusqu'à x/c 0,3 ; avec l'option ci-dessous, 0,0058 à 4°, moins que le
-frottement seul (0,0069). Le raccord rend de la quantité de mouvement au fluide.
-Les Cx « justes » d'une zone coupée sont donc trompeurs (nez seul en 512 : 0,0084
-à 0°, non retenu). Non corrigé (`refine3d.rs`).
+**Réserve : une zone fine qui s'arrête sur la paroi fausse le Cx.** Non
+corrigé ; deux corrections essayées et écartées.
+
+*Plaque* (L = 64, zone ×8 arrêtée à 0,5 L, `PLAQUE_ZONE`, θ d'un côté en
+mailles de la veine, lu sur la grille ×4 à 0,50 L puis sur la ×2 à 0,55 L).
+La croissance normale entre les deux est de 0,006 à 0,007. La perte est
+réelle dans l'écoulement (la vitesse du premier nœud saute de 0,87 à 0,92 U),
+ce n'est pas un défaut du relevé.
+
+| Variante | θ avant → après la coupure |
+| --- | --- |
+| défaut | 0,113 → 0,091 |
+| recopie en moyennes (1) | 0,109 → 0,098 |
+| (1) sans plancher du glissement | 0,119 → 0,110 |
+| (1) + contrainte imposée, 1 rang après la coupure | 0,112 → 0,098 |
+| (1) + contrainte imposée, 3 rangs | 0,112 → 0,099 |
+| (1) + contrainte imposée, toute la paroi grossière (2) | 0,111 → **0,112** |
+
+Deux causes, à parts à peu près égales :
+- *Recopie ponctuelle.* Le nœud grossier reçoit la valeur du nœud fin
+  confondu ; le déficit de vitesse des mailles fines situées sous lui est
+  perdu. L'essai (1) lui donne la moyenne en volume (masse, quantité de
+  mouvement, flux).
+- *Paroi glissante grossière.* La loi de paroi ramène en deux mailles le
+  premier nœud vers son propre équilibre, plus rapide que la moyenne de la
+  couche fine : les liens poussent le fluide. ∫ Cf/2 sur ces mailles vaut
+  −0,03 maille. Imposer la contrainte près de la coupure ne fait que
+  déplacer la poussée, là où le glissement reprend.
+
+*Aile* (zone ×16, simple précision, Cx du bilan, ± 0,0002 en temps) :
+
+| Coupure x/c | 0,1 | 0,2 | 0,33 | 0,35 | 0,37 | 0,5 | couche entière |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0°, défaut | 0,0102 | 0,0103 | 0,0096 | 0,0078 | 0,0094 | 0,0075 | 0,0109 |
+| 0°, (1) | 0,0153 | 0,0135 | 0,0146 | 0,0139 | 0,0163 | 0,0084 | 0,0115 |
+| 0°, (1) + (2) | 0,0119 | 0,0111 | — | 0,0124 | — | 0,0089 | — |
+| 4°, défaut | 0,0151 | 0,0107 | 0,0101 | 0,0071 | 0,0102 | 0,0118 | 0,0124 |
+| 4°, (1) | 0,0168 | 0,0141 | 0,0114 | 0,0087 | 0,0116 | 0,0152 | 0,0126 |
+| 4°, (1) + (2) | 0,0075 | 0,0069 | — | 0,0042 | — | 0,0082 | — |
+
+Écart quadratique à la couche entière : 0,0028 (4°) et 0,0021 (0°) par
+défaut, 0,0027 et 0,0033 avec (1). Aucun des deux essais ne rend Cx indépendant
+de la coupure ; (2) fausse aussi Cz à 4° (0,49 à 0,53 contre 0,45).
+Déplacer la coupure de 2 % de corde change Cx de 0,003 : l'erreur dépend de
+la position de la coupure sur le réseau, ce qu'une plaque alignée sur les
+mailles ne montre pas. À 4°, coupure à 0,35, l'effort intégré sur la surface
+reste à 0,0127 quand le bilan donne 0,0087 ; couche entière, 0,0120 et
+0,0126. La cause propre à la paroi inclinée n'est pas trouvée.
+
+Conséquences : ne pas juger un Cx à mieux que ± 0,005 avec une zone coupée,
+comparer seulement des couches entières. Le gain du **nez seul** raffiné
+(x/c < 0,1) n'est donc pas mesurable : son Cx (0,0102 à 0°, 0,0151 à 4°) est
+dans la dispersion. Il coûterait 6,6 M mailles au lieu de 12,4 M. Essais :
+`validation/essais/raccord_coupe_paroi.patch`
+(`SOUFFLERIE_RECOPIE=moyenne`, `SOUFFLERIE_PAROI_CONTRAINTE=bord`).
 
 **Comparabilité des références.** Plaque : 0,097 suppose une couche
 turbulente dès le bord d'attaque, ce que calcule Spalart–Allmaras ici ;
