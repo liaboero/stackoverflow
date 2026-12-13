@@ -453,7 +453,8 @@ ni la crise ni la remontée ; sans elle, la sphère reste sous-critique.
 **Corps d'Ahmed à 25° sur sol mobile** (60 m/s, Re = 4,3·10⁶, garde au sol
 50 mm, sans pieds ; mesure : Cx = 0,285) : Cx 0,78 à L = 32 (garde au sol
 d'une maille et demie : soubassement bouché, Cz = 1,5), 0,60 à L = 64
-(Cz = 1,0, lâcher périodique). Hors de portée sans raffinement près du sol. Cas repris avec la maquette complète
+(Cz = 1,0, lâcher périodique). Hors de portée sans raffinement près du sol (disponible depuis : « Raffinement
+posé sur le sol »). Cas repris avec la maquette complète
 (pieds, Re = 2,78·10⁶) : voir « Corps d'Ahmed » dans la validation 3D.
 Une sphère à un diamètre du sol garde une portance faible (Cz = 0,03) :
 la condition de sol elle-même est saine.
@@ -1522,7 +1523,11 @@ grille la plus fine qui tient sur la carte ; détail dans « Corps d'Ahmed ») :
 | Lunette 35° | 0,324 (0,347) | ≈ 0,26 | +25 % (+33 %) ; lunette décollée, culot trop aspirant |
 
 (Arêtes vives sans loi de paroi et sol glissant, novembre 2026 ; avant :
-0,340 (0,373) et 0,613 (0,588).)
+0,340 (0,373) et 0,613 (0,588).) Calcul direct à faible blocage (0,6 %),
+grilles fines posées sur le sol, L = 136 à 192 près du corps, **moyenne de
+14 grilles à 25° et 9 à 35°** : Cx surface 0,289 ± 0,008 (mesure 0,285) et
+0,32 ± 0,012 (≈ 0,26) ; une grille seule s'en écarte de ± 0,03. Voir
+« Raffinement posé sur le sol ».
 
 **Deux causes écartées** (contrôles refaits avec le code actuel) :
 
@@ -2350,8 +2355,9 @@ puis couches ×8 et ×8 + ×16 sur la même corde d'envergure ; base 128 et
   gradient adverse ne l'arrête pas. Le critère dit qu'il faudrait 3 à 6
   niveaux de plus ; ×32 sur une corde d'envergure ferait environ 65 M
   mailles à l'épaisseur de règle (0,125 L), hors de portée de la carte.
-- *Corps d'Ahmed* : non essayé. Le raffinement local refuse le sol mobile
-  (`Gpu3D::with_plan`), seule condition au sol de la soufflerie, et le
+- *Corps d'Ahmed* : non essayé. Le raffinement local refusait alors le sol
+  mobile (`Gpu3D::with_plan` ; les boîtes s'y posent depuis, pas les
+  couches), seule condition au sol de la soufflerie, et le
   calcul de référence (L = 136) prend déjà 5,7 Go ; il faudrait d'abord
   des couches sans boîtes rattachées directement à la veine.
 
@@ -3651,7 +3657,7 @@ maille de la maquette, ou sillage instationnaire).
 `cargo run --release --example ahmed -- --phi 25 --l 136 --marge 0.4 --t 16 --moy 8`
 (lunette 25° ou 35°). Mesures de Lienhart et Schenk dans `validation/ahmed/`
 (`lienhart_*_y0.csv`), résultats dans `validation/ahmed/resultats.csv`
-(une ligne par calcul) et `profils_*_L136.csv`.
+(une ligne par calcul ; `resultats_boites.csv` pour les grilles fines) et `profils_*_L136.csv`.
 
 **Maquette.** `bodies3d::ahmed_tris` : 1044 × 389 × 288 mm, congés avant
 de 100 mm, lunette de 222 mm (le long de la pente), garde au sol 50 mm,
@@ -3666,8 +3672,8 @@ Becker ; Ahmed mesurait à 60 m/s, Re = 4,29·10⁶). Veine : marge 0,4 L
 autour de la maquette, blocage 3,3 %.
 
 **Sol mobile.** La soufflerie n'a que le sol mobile (z = −½, plafond
-glissant), et seulement sur la grille de base : le raffinement local ne le
-gère pas encore. Depuis novembre 2026, c'est un sol glissant (réflexion
+glissant) ; le raffinement local s'y pose depuis décembre 2026
+(« Raffinement posé sur le sol »). Depuis novembre 2026, c'est un sol glissant (réflexion
 spéculaire, limite sans frottement d'un tapis qui défile à U∞ ; voir
 « Sol mobile : le soubassement freiné » plus bas) ; l'ancien rebond sur une
 paroi qui défile reste disponible (`SOUFFLERIE_SOL=mobile`). Les essais ont
@@ -4030,6 +4036,125 @@ la planche de Lienhart commence plus en amont que l'entrée de la veine,
 1,4 L devant le nez). Gain faible sur l'avant, rien sur le culot : non
 retenu par défaut. L'échange de quantité de mouvement compte alors le
 plancher (Cx échange sans objet).
+
+### Raffinement posé sur le sol, Ahmed à faible blocage (décembre 2026)
+
+**Ce qui l'empêchait.** Le sol est à mi-maille sous le rang 0 (z = −½) : une
+grille ×2 n'y a ni rang de nœuds ni demi-maille à la bonne place, ses
+fantômes du bas tombaient sous le sol, le raccord y lisait des parents
+inexistants, et la propagation en place range les sortantes du sol dans un
+tableau à part que le raccord ne connaissait pas.
+
+**Solution.** Une boîte qui approche du sol y est *posée* : son rang z = 0
+est dans le plan du sol, à toutes les finesses. Le sol glissant étant un
+plan de symétrie, chaque population venant de dessous est l'image de celle
+qui arrive de dessus **au même nœud** (u_z, Π_xz, Π_yz nuls) : exact, local,
+sans interpolation. Pas de fantômes en bas ; les parents sous le sol sont les
+images de ceux de dessus ; les efforts des liens du rang 0 comptent pour
+moitié ; ν̃ = 0 au rang 0 (sol paroi). Refusés avec un message :
+`SOUFFLERIE_SOL=mobile`, `--plancher 1`, surfels, bandes de bord de fuite et
+d'attaque, couches de paroi.
+
+**Défaut trouvé en chemin, sur la grille de base.** La réflexion spéculaire à
+mi-maille rendait la population à sa propre maille au lieu de la voisine
+(x − c_x, y − c_y) : sol et plafond freinaient légèrement le courant. Les
+deux lisent maintenant la voisine (`ground_code`, `pull_ep`). Demi-sphère
+posée sur le sol contre sphère entière, sans raffinement : u/U au sol, 2 D
+derrière, 0,409 → **0,342** (sphère entière 0,334). Tous les cas avec sol
+changent un peu : Ahmed 25°, L = 64, marge 0,4, boîte ±0,1 L 0,410 → 0,431,
+profils 0,132 → 0,127.
+
+**Cas simples** (`cargo run --release --example sol_raffine`, test
+`raffinement_sur_le_sol`) :
+
+| Cas | Avec sol | Sans sol |
+| --- | --- | --- |
+| Veine vide, grille posée, 60 t* : max \|u − U\|/U (veine / grille fine) | 0,21 / 0,21 % | 0,27 / 0,21 % |
+| Veine vide, sans raffinement | 0,15 % | 0,39 % |
+| Sphère Re 100, L = 16, ×2 : Cx (demi doublée / entière) | 1,122 | 1,149 |
+
+C'est le bruit de la demi-précision : le raccord qui touche le sol ne
+perturbe rien. Le sillage de la demi-sphère raffinée est celui de la sphère
+entière à 0,008 U près.
+
+**Dispersion d'une grille à l'autre.** `--dx` décale la maquette dans la
+maille ; changer L de une ou deux mailles déplace toit, flancs et dessous
+par rapport aux nœuds (nez et culot restent calés à 0,7 maille). À 25°,
+L = 136 à 152 près du corps, Cx va de 0,245 à 0,325 et C_B de 0,071 à
+0,132. Ce n'est pas du temps : chaque valeur est établie dès 8 t* (moyennes
+sur 8 et sur 40 t* égales à 0,001 près). C'est la façon dont la grille coupe
+la caisse, sur grille uniforme comme raffinée. **Une grille seule ne juge
+donc pas Cx à mieux que ± 0,03** (écart-type), d'où des moyennes sur
+plusieurs L ; « ± » est ci-dessous l'erreur type de la moyenne. Les
+comparaisons de ce README sur un seul L d'Ahmed (novembre compris) portent la
+même incertitude, sauf à L identique.
+
+Cas écarté des moyennes : un culot exactement sur un plan de nœuds
+(`--dx` 0,3 à L = 96, 0,3 à 48 × 2, −0,2 à 34 × 4) perd ses liens de paroi
+(`segment_hit_normal` exige une distance > 0) ; l'échange y vaut −42 à −45.
+Le calage par défaut l'évite.
+
+**Boîte fine contre grille uniforme** (25°, marge 0,4, L = 92 à 100 près du
+corps, cinq grilles de chaque côté) :
+
+| | Cx surface | Boîte ±0,1 L | C_K | C_S | C_B | Profils | Durée |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Uniforme 96 | 0,327 ± 0,009 | 0,336 ± 0,018 | 0,007 | 0,142 | 0,129 ± 0,006 | 0,085 | 437 s |
+| 48, boîte ×2 | 0,354 ± 0,012 | 0,363 ± 0,029 | 0,004 | 0,151 | 0,152 ± 0,010 | 0,081 | 54 s |
+
+Écart 0,027 ± 0,015 sur Cx et 0,023 ± 0,012 sur C_B, moins de deux erreurs
+types : les deux s'accordent au tirage près, mais ce tirage est large ; un
+biais de la boîte de + 0,03 n'est pas exclu.
+
+**Marge** (25°, 34 × 4, même place dans la maille) :
+
+| Marge (blocage) | Cx surface | Boîte ±0,1 L | C_K | C_S | C_B |
+| --- | --- | --- | --- | --- | --- |
+| 0,4 L (3,3 %) | 0,348 | 0,361 | −0,017 | 0,145 | 0,170 |
+| 0,7 L (1,2 %) | 0,321 | 0,334 | 0,007 | 0,128 | 0,138 |
+| **1 L (0,6 %)** | 0,317 | 0,331 | 0,014 | 0,124 | 0,132 |
+| 1,5 L (0,3 %) | 0,315 | 0,329 | 0,018 | 0,122 | 0,128 |
+
+Convergé à 0,002 sur Cx dès 1 L ; Cp de la veine au culot −0,007 (−0,08 à
+0,4 L).
+
+**Résolution à marge 1 L** (moyenne sur n grilles) :
+
+| Cas | L près du corps | n | Cx surface | Boîte ±0,1 L | C_K | C_S | C_B | Profils |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 25° | 92–104 | 4 | 0,323 ± 0,018 | 0,330 ± 0,013 | 0,033 | 0,122 | 0,123 ± 0,004 | 0,109 |
+| 25° | 136–152 | 8 | **0,293 ± 0,010** | 0,300 ± 0,015 | 0,016 | 0,121 | 0,107 ± 0,008 | 0,084 |
+| 25° | 184–200 | 6 | **0,285 ± 0,016** | 0,277 ± 0,014 | 0,011 | 0,121 | 0,101 ± 0,010 | 0,063 |
+| 25° | 272–288 | 3 | 0,272 ± 0,017 | 0,268 ± 0,012 | 0,006 | 0,106 | 0,109 ± 0,002 | 0,150 |
+| 25°, mesure | | | 0,285 | | 0,016–0,020 | 0,140 | 0,070–0,089 | |
+| 35° | 92–104 | 4 | 0,345 ± 0,009 | 0,344 ± 0,006 | 0,034 | 0,148 | 0,118 | 0,103 |
+| 35° | 136–152 | 5 | **0,320 ± 0,017** | 0,317 ± 0,022 | 0,017 | 0,139 | 0,117 | 0,066 |
+| 35° | 184–196 | 4 | **0,321 ± 0,016** | 0,306 ± 0,015 | 0,014 | 0,141 | 0,117 | 0,071 |
+| 35°, mesure | | | ≈ 0,26 | | 0,016 | | | |
+
+- *Extrapolations à blocage nul de novembre* (Cx 0,295 à 0,31, C_B ≈ 0,095,
+  C_K 0,02 à 0,05) : **confirmées** à 25° pour Cx (0,289 ± 0,008 sur les 14
+  grilles de 136 à 200) et C_B (0,104 ± 0,006) ; C_K est au bas de la
+  fourchette (0,014) et rejoint la mesure.
+- *25°* : Cx et C_K sont ceux de la mesure. Il reste une compensation :
+  lunette trop peu aspirante (0,121 contre 0,140), culot un peu trop (0,104
+  contre 0,070–0,089).
+- *35°* : 0,32 contre ≈ 0,26, sans progrès de 136 à 196. Ni le blocage ni la
+  résolution n'expliquent l'excès.
+- *Lunette à 25° bistable.* Sur 5 grilles de marge ≥ 0,6 (une à L = 96, une
+  à 152, **trois sur quatre à L ≥ 272**), la lunette décolle à tort (profils
+  au-dessus de la lunette 0,23 à 0,27 au lieu de 0,05 ; C_S 0,08 à 0,12). Ce n'est
+  pas le troisième niveau de grille : à L = 272, une veine de 68 avec deux
+  niveaux décolle, 35 avec trois niveaux reste attachée (40 t*), et quatre
+  des cinq calculs à trois niveaux de L = 136 à 200 restent attachés.
+  L'angle est proche de l'angle critique (30°) et le recollement dépend du
+  traitement de l'arête de toit et de la loi de paroi. **La convergence en
+  résolution n'est donc pas acquise au-delà de L = 200 à 25°.**
+
+Données : `validation/ahmed/resultats_boites.csv`. Commande type :
+`cargo run --release --example ahmed -- --phi 25 --l 34 --marge 1 --t 16 --moy 8 --boites "0.6,1.5,0.5;0.35,1.0,0.3"`
+(emprises amont, aval, côté de chaque grille, en longueurs de maquette).
+Réglages du raffinement : aucun autre.
 
 ### Couche de la loi de paroi (défaut depuis novembre 2026)
 
@@ -5555,6 +5680,36 @@ Spalart–Allmaras avec le sol : un min et, sous h = 2 mailles du sol, un
 Newton de Spalding de plus par maille (deux rangs de la veine) ; aucune
 mémoire. Ahmed L = 136 : 2 095 s contre 2 026 s pour 16 t*, sur une carte
 partagée avec d'autres calculs (dans le bruit).
+
+### Raffinement posé sur le sol et réflexion lue chez la voisine
+
+Réflexion du sol et du plafond : même nombre de lectures, dans la maille
+voisine ; en propagation en place, les sortantes des deux faces sont
+gardées en double (une par parité), soit 40 octets de plus par colonne
+(x, y) de la veine (8 Mo à L = 136). Banc `banc3d`, carte libre, trois
+passages alternés :
+
+| Cas | Avant | Après |
+| --- | --- | --- |
+| `ahmed` (sol, sans raffinement) | 3,61 ms/pas | 3,72 ms/pas (+3 %) |
+| `ahmedr` (sans sol, raffiné) | 8,19 | 8,22, résultats identiques au bit près |
+| `aile` | 8,67 | 8,77, résultats identiques au bit près |
+
+Grille fine posée sur le sol : six copies de populations par nœud du rang 0
+et un test par maille ; pas de fantômes en bas. Ahmed 25° pour 16 t* :
+
+| Calcul | Mailles | Durée |
+| --- | --- | --- |
+| Uniforme L = 96, marge 0,4 | 15,1 M | 437 s |
+| 48, boîte ×2 (L = 96), marge 0,4 | 3,3 M | 54 s |
+| Uniforme L = 136, marge 0,4 (novembre) | 43,1 M | 2 095 s |
+| **34, boîtes ×2 et ×4 (L = 136), marge 1** | 13,5 M | **161 s** |
+| 24, boîtes ×2, ×4 et ×8 (L = 192), marge 1 | 9,9 M | 232 s |
+| 46 à 49, boîtes ×2 et ×4 (L = 184 à 196), marge 1 | 33 à 40 M | 800 à 1 330 s (carte partagée) |
+| 34 et 36, boîtes ×2, ×4 et ×8 (L = 272 et 288), marge 1 | 28 à 33 M | 890 à 1 090 s |
+
+Les durées ont été relevées sur une carte parfois partagée : ordres de
+grandeur.
 
 ### Paroi mobile à la masse volumique du nœud (`SOUFFLERIE_RHO_PAROI`)
 
