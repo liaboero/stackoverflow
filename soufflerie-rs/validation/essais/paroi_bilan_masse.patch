@@ -1,0 +1,84 @@
+diff --git a/lbm/src/gpu3d.rs b/lbm/src/gpu3d.rs
+index 6de5ad3..7c5a905 100644
+--- a/lbm/src/gpu3d.rs
++++ b/lbm/src/gpu3d.rs
+@@ -1561,8 +1561,10 @@ fn wgsl_step(fp16: bool, p16: bool, walls: bool, surf: bool, ep: bool) -> String
+       // normale ferait souffler la paroi).
+       var uwl = uw;
+       var q1 = false;
++      var vnc = 0.0;
+       if (P.sa != 0u) {{
+         let nf = oct_decode(ca[{im1}]);
++        vnc = vn * dot(vec3<f32>({ccx}, {ccy}, {ccz}), nf);
+         // Transpiration : vitesse normale de la face (déplacement de la
+         // couche limite) ; la paroi mobile de Bouzidi injecte ce débit.
+         uwl = uw - dot(uw, nf) * nf + vn * nf;
+@@ -1589,6 +1591,10 @@ fn wgsl_step(fp16: bool, p16: bool, walls: bool, surf: bool, ep: bool) -> String
+       }} else {{
+         v = (fj + (2.0 * q - 1.0) * pop({i}u, idx) + corr) / (2.0 * q);
+       }}
++      // Masse que la paroi tangente a mise dans ce lien (`paroi_masse`).
++      if (MASSE_C != 0u) {{
++        msl += (corr - {w6} * rw * vnc) * select(select(0.5 / q, 1.0, q < 0.5), 0.5, q1);
++      }}
+       let mom = fj + v + {w2};
+       fsum += vec3<f32>({mcx}, {mcy}, {mcz}) * mom - uwl * (fj - v);
+ ",
+@@ -1979,8 +1985,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups)
+   if (P.sa != 0u && hasWall) {{
+     vn = utau[arrayLength(&utau) / UTN_C * 4u + wk];
+   }}
++  var msl = 0.0;
+ {prefetch}  g[0] = pop(0u, idx);
+ {pull}
++  // Paroi tangente : aucun débit. Le terme de paroi mobile s'annule entre
++  // liens symétriques ; un lien sans son pendant (arête, marche) créait de la
++  // masse, retirée ici à la population au repos (quantité de mouvement
++  // inchangée).
++  g[0] -= msl;
+   var fv: array<f32, 19>;
+   {fv}
+   let rho = {rho};
+@@ -2388,8 +2400,10 @@ fn pull_ep(walls: bool, surf: bool) -> String {
+       let qo = qa[{jm1}];
+       var uwl = uw;
+       var q1 = false;
++      var vnc = 0.0;
+       if (P.sa != 0u) {{
+         let nf = oct_decode(ca[{im1}]);
++        vnc = vn * dot(vec3<f32>({ccx}, {ccy}, {ccz}), nf);
+         uwl = uw - dot(uw, nf) * nf + vn * nf;
+         // Vitesse de paroi au point où le lien la coupe (`paroi_lien`).
+         if (LIEN_C != 0u && nuw >= 0.0) {{
+@@ -2412,6 +2426,10 @@ fn pull_ep(walls: bool, surf: bool) -> String {
+       }} else {{
+         v = (fj + (2.0 * q - 1.0) * side[wk * 18u + {im1}u] + corr) / (2.0 * q);
+       }}
++      // Masse que la paroi tangente a mise dans ce lien (`paroi_masse`).
++      if (MASSE_C != 0u) {{
++        msl += (corr - {w6} * rw * vnc) * select(select(0.5 / q, 1.0, q < 0.5), 0.5, q1);
++      }}
+       let mom = fj + v + {w2};
+       fsum += vec3<f32>({mcx}, {mcy}, {mcz}) * mom - uwl * (fj - v);
+       g[{i}] = v;
+@@ -2468,6 +2486,12 @@ pub(crate) fn paroi_lien() -> bool {
+     std::env::var("SOUFFLERIE_PAROI_LIEN").is_ok_and(|v| v != "0")
+ }
+ 
++/// Bilan de masse nul du terme de paroi mobile à chaque nœud
++/// (`SOUFFLERIE_PAROI_MASSE=0` : ancien calcul).
++pub(crate) fn paroi_masse() -> bool {
++    std::env::var("SOUFFLERIE_PAROI_MASSE").map_or(true, |v| v != "0")
++}
++
+ /// Glissement le long de l'arête seule là où le pied de la normale est sur
+ /// une arête vive (`SOUFFLERIE_ARETE_GLISSE=0` : ancien calcul, direction
+ /// selon la face que touche chaque lien).
+@@ -3905,6 +3929,7 @@ fn specialize(code: &str, c: [u32; 7]) -> String {
+     let diag: u32 = std::env::var("SOUFFLERIE_DIAG").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+     let code = code.replace("DIAG_C", &format!("{diag}u"));
+     let code = code.replace("WALLQ1_C", if wall_q1() { "1u" } else { "0u" });
++    let code = code.replace("MASSE_C", if paroi_masse() { "1u" } else { "0u" });
+     let code = code.replace("LIEN_C", if paroi_lien() { "1u" } else { "0u" });
+     let code = code.replace("RHOW_C", if rho_paroi() { "1u" } else { "0u" });
+     let body = code

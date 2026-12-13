@@ -355,10 +355,12 @@ dans une passe propre (`wall3d`) sur le champ du pas précédent :
    - aux mailles dont les liens touchent des faces à plus de 60° l'une de
      l'autre (saumon plat, arête de marche) ; tout seuil entre 30° et 80°
      classe les mêmes mailles ;
-   - à moins de $h$ d'une arête convexe de moins de 90° franchie par
+   - à moins de $h$ d'une arête convexe de 90° au plus franchie par
      l'écoulement, dont le coude est concentré sur l'arête et non réparti sur
      une surface courbe à facettes (`SOUFFLERIE_ARETE_CONVEXE=0` l'ôte).
-     C'est ce qui fait décoller la lunette d'Ahmed à 35° (§ 9.8).
+     C'est ce qui fait décoller la lunette d'Ahmed à 35° (§ 9.8) et, au bord
+     du culot, ce qui rend le Cx indépendant de la place de la caisse dans la
+     maille.
 
 ![Couche pariétale : profil linéaire entre la paroi et h = 2 mailles, glissement u_s à la paroi, relevé u_h à h](img/couche_parietale.svg)
 
@@ -963,20 +965,23 @@ cette dépression. À 25° et L = 96 :
 | mesure | | 0,285 | 0,016–0,020 | 0,070–0,089 |
 
 **Calcul direct à faible blocage.** Avec des grilles fines posées sur le sol,
-marge 1 L (blocage 0,6 %, convergé à 0,002 près sur Cx) et L = 136 à 200 près
-du corps, en moyenne sur plusieurs grilles (± : erreur type) :
+marge 1 L (blocage 0,6 %, convergé à 0,002 près sur Cx), L = 136 / 144 près
+du corps (deux grilles) :
 
 | Cas | Grilles | Cx surface | C_K | C_S | C_B |
 | --- | --- | --- | --- | --- | --- |
-| 25° | 14 | 0,289 ± 0,008 | 0,014 | 0,121 | 0,104 |
+| 25° | 2 | 0,304 / 0,306 | 0,013 / 0,012 | 0,125 / 0,128 | 0,119 / 0,116 |
 | 25°, mesure | | 0,285 | 0,016–0,020 | 0,140 | 0,070–0,089 |
-| 35° | 9 | 0,32 ± 0,012 | 0,016 | 0,140 | 0,117 |
+| 35° | 2 | 0,333 / 0,308 | 0,016 / 0,014 | 0,155 / 0,146 | 0,118 / 0,100 |
 | 35°, mesure | | ≈ 0,26 | 0,016 | — | — |
 
-L'extrapolation est confirmée à 25°, avec une compensation entre lunette et
-culot. À 35°, ni le blocage ni la résolution n'expliquent l'excès. Une grille
-seule s'écarte de ± 0,03 selon la façon dont elle coupe la caisse : les
-tableaux précédents, sur une seule grille, portent cette incertitude. À
+À 25°, Cx est 7 % au-dessus de la mesure : culot trop aspirant, lunette pas
+assez. À 35°, ni le blocage ni la résolution n'expliquent l'excès. Avant la
+correction des arêtes du culot (décembre 2026), le Cx changeait de ± 0,04 selon
+la place de la caisse dans la maille (0,317 / 0,245 sur ces deux grilles à 25°) ;
+la moyenne publiée alors, 0,289 ± 0,008 sur 14 grilles, devait une partie de son
+accord à ce mélange, et les tableaux précédents portent cette incertitude. Le
+bilan sur boîte dépend encore du placement (0,357 / 0,315). À
 L ≥ 272 et 25°, la lunette décolle à tort sur trois grilles sur quatre : la
 convergence n'est pas acquise au-delà de L = 200.
 

@@ -22,7 +22,11 @@
 //! "amont,aval,côté;…" : grilles fines imbriquées (×2, ×4…) autour de la
 //! maquette, posées sur le sol, emprises en longueurs de maquette ; les
 //! relevés (surface, boîtes, profils) viennent de la plus fine qui couvre
-//! chaque point ; --dx (mailles) : décalage de la maquette en x.
+//! chaque point ; --dx, --dy (mailles) : décalage de la maquette en x, en y ;
+//! --dlarg (mm) : flancs écartés d'autant de chaque côté, --dhaut (mm) : toit,
+//! lunette et arêtes relevés d'autant (bandes planes étirées, congés et angle
+//! de lunette inchangés, surface de référence réelle). Ces trois options ne
+//! servent qu'à placer une face entre deux nœuds (distance q affichée).
 use std::collections::HashMap;
 use std::io::Write;
 use std::time::Instant;
@@ -107,7 +111,14 @@ fn main() {
     let h = ahmed::LONGUEUR / l as f64;
     let ds = (2.0 * h).min(10.0);
     let depth = h;
-    let tris = ahmed_tris(phi, pieds, ds, depth);
+    let mut tris = ahmed_tris(phi, pieds, ds, depth);
+    let (dlarg, dhaut): (f64, f64) = (a.get("dlarg", 0.0), a.get("dhaut", 0.0));
+    let cy = 0.5 * ahmed::LARGEUR - ahmed::RAYON;
+    for p in tris.iter_mut().flatten() {
+        p[1] += dlarg * (p[1] / cy).clamp(-1.0, 1.0);
+        p[2] += dhaut * ((p[2] - ahmed::RAYON) / (ahmed::HAUTEUR - 2.0 * ahmed::RAYON)).clamp(0.0, 1.0);
+    }
+    let (largeur, hauteur) = (ahmed::LARGEUR + 2.0 * dlarg, ahmed::HAUTEUR + dhaut);
     lbm::stl::write_stl(std::path::Path::new(&format!("{sortie}/ahmed_{phi}.stl")), &tris).unwrap();
     // Garde : le bas de la boîte englobante (bas des pieds, à −50 − depth mm)
     // est posé à `ground` + ¼ de maille au-dessus du plancher (z = −½) ; la
@@ -115,12 +126,12 @@ fn main() {
     let setup = MeshSetup {
         unit: Unit::Mm,
         ref_length: Some(ahmed::LONGUEUR),
-        ref_area: Some(ahmed::LARGEUR * ahmed::HAUTEUR),
+        ref_area: Some(largeur * hauteur),
         margin: marge,
         ground: Some(if pieds { -depth - 0.25 * h } else { ahmed::GARDE - 0.25 * h }),
         // Décalage de la maquette en x (mailles de la veine) : dispersion de
         // placement (le culot est sinon à 0,7 maille après un nœud).
-        offset: [a.get("dx", 0.0), 0.0, 0.0],
+        offset: [a.get("dx", 0.0), a.get("dy", 0.0), 0.0],
         ..Default::default()
     };
     let (body, info) = Body3D::from_mesh(&tris, l, &setup).unwrap_or_else(|e| panic!("maquette : {e}"));
@@ -215,9 +226,26 @@ fn main() {
     println!(
         "Arête du toit (réseau) : x = {:.2}, z = {:.2} ; culot x = {:.2}",
         bb.x0 + xs / h,
-        z_caisse + ahmed::HAUTEUR / h,
+        z_caisse + hauteur / h,
         bb.x0 + ahmed::LONGUEUR / h
     );
+    {
+        // Distance de chaque face plane au premier nœud fluide, en mailles de
+        // la grille la plus fine.
+        let (_, o, s) = gs[gs.len() - 1];
+        let q = |v: f64, a: usize, sg: f64| {
+            let t = sg * (v - o[a]) * s;
+            (t + 1e-9).floor() + 1.0 - t
+        };
+        println!(
+            "Premier nœud fluide (mailles fines) : flancs {:.3} {:.3} · toit {:.3} · dessous {:.3} · culot {:.3}",
+            q(bb.y0, 1, -1.0),
+            q(bb.y1, 1, 1.0),
+            q(z_caisse + hauteur / h, 2, 1.0),
+            q(z_caisse, 2, -1.0),
+            q(bb.x0 + ahmed::LONGUEUR / h, 0, 1.0)
+        );
+    }
     // Aire de chaque triangle placé, retrouvé par son centre.
     // (arrondi : les centres relevés sur une grille fine en reviennent).
     let key = |c: [f64; 3]| c.map(|v| (v * 1e5).round() as i64);

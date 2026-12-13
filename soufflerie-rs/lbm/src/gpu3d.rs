@@ -4588,13 +4588,17 @@ fn aretes_convexes(body: &Body3D) -> Option<crate::geom3d::FeatureSet> {
         let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         d[0].abs() < std::f64::consts::FRAC_1_SQRT_2 * l
     };
-    // Arêtes que l'écoulement peut franchir d'une face à l'autre : moins de
-    // 90° entre les normales (lunette d'Ahmed 25°, 35°). Au-delà, la face
-    // aval regarde vers l'arrière et l'écoulement quitte le corps (bord de
-    // fuite d'une aile, 163° : l'y rendre adhérent retirait 17 % de
-    // portance) ; les arêtes de plus de 60° sont de toute façon vives pour
-    // le critère par maille.
-    let cand: Vec<_> = crate::geom3d::feature_edges(&m, deg).into_iter().filter(|e| e.convex && e.angle_deg < 90.0 && traversee(e)).collect();
+    // Arêtes d'un coin droit ou obtus : 90° au plus entre les normales
+    // (lunette d'Ahmed 25°, 35°, culot droit ; 1° de tolérance d'arrondi). Le
+    // relevé à h, près d'elles, voit la couche cisaillée et non une couche
+    // limite de paroi ; avec la loi, la pression du culot dépendait de la place
+    // des flancs et du culot dans la maille (Cx d'Ahmed ± 0,04). Au-delà, coin
+    // aigu : bord de fuite d'une aile (163°), que l'écoulement quitte tangent
+    // aux deux faces ; l'y rendre adhérent retirait 17 % de portance.
+    // `SOUFFLERIE_ARETE_MAX` : angle maximal en degrés (89 : culot droit exclu,
+    // comme avant).
+    let deg_max: f64 = std::env::var("SOUFFLERIE_ARETE_MAX").ok().and_then(|v| v.parse().ok()).unwrap_or(91.0);
+    let cand: Vec<_> = crate::geom3d::feature_edges(&m, deg).into_iter().filter(|e| e.convex && e.angle_deg < deg_max && traversee(e)).collect();
     // Arête vive à l'échelle de la loi : le coude est concentré sur elle.
     // Les arêtes parallèles à moins de h (`WM_H`) de part et d'autre ne
     // doivent pas tourner autant qu'elle en tout ; sinon c'est une surface
