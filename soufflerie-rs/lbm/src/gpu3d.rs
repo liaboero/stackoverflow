@@ -7062,6 +7062,12 @@ impl Gpu3D {
         v
     }
 
+    /// Rang de la maille (x, y, z) dans les relevés (`macros`, `nu_tilde`) ;
+    /// couche pariétale : rang dans un bloc absent (< 512) hors de la couche.
+    pub fn rang(&self, x: usize, y: usize, z: usize) -> usize {
+        self.sparse.as_ref().map_or(x + self.nx * (y + self.ny * z), |m| m.id(x, y, z))
+    }
+
     /// Grille `k` de `grids` (relevés : `macros`, `nu_tilde`, `is_solid`).
     pub fn grid(&mut self, k: usize) -> &mut Gpu3D {
         self.grid_mut(k.checked_sub(1))

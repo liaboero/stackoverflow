@@ -4,6 +4,12 @@
 //! plaque3d <L> <raff> <Re_L> <t> [essai] [demi-précision 1/0] [ny] [cale] [csv ou -] [nez]
 //!
 //! `SOUFFLERIE_U` : vitesse d'entrée du réseau (0,1 par défaut).
+//! `PLAQUE_ZONE=a,b[;c,d]` (raff ≥ 1) : couches pariétales limitées à x/L dans
+//! [a, b] ; `PLAQUE_NIV` : nombre de niveaux, `PLAQUE_BANDE` : leur épaisseur
+//! en mailles. `PLAQUE_BILAN=fichier` : champ moyen de chaque grille dans la
+//! tranche (20 relevés), et Cf transmis ; `PLAQUE_COL=a,b` : Cf et Cp par
+//! colonne entre ces mailles depuis le bord d'attaque. `PLAQUE_INCL=tan α` :
+//! plaque cabrée (paroi oblique aux mailles ; seul le champ moyen en tient compte).
 //!
 //! Plaque épaisse (épaisseur L/16) à bords d'attaque et de fuite
 //! demi-elliptiques 4:1, alignée sur l'écoulement, d'envergure périodique (elle
@@ -85,6 +91,20 @@ fn main() {
         let th = std::f64::consts::PI * (1.0 - k as f64 / ne as f64) / 2.0;
         prof.push([x_le + a_ell * (1.0 - th.sin()), zc + b * th.cos()]);
     }
+    // PLAQUE_ZONE=a,b[;c,d] (diagnostic des raccords qui coupent la paroi) :
+    // couches de paroi (PLAQUE_NIV niveaux, défaut 1, au-delà des `raff` boîtes,
+    // au moins une) sur x/L de a à b, deux faces ; facettes de 1/128 L.
+    let zone: Option<Vec<[f64; 2]>> = std::env::var("PLAQUE_ZONE").ok().map(|v| {
+        v.split(';').map(|z| { let t: Vec<f64> = z.split(',').map(|w| w.parse().unwrap()).collect(); [t[0], t[1]] }).collect()
+    });
+    if zone.is_some() {
+        for k in 1..128 {
+            let x = k as f64 / 128.0 * lf;
+            if x > a_ell + 0.1 && x < lf - a_ell - 0.1 {
+                prof.push([x_le + x, zc + b]);
+            }
+        }
+    }
     for k in 1..=ne {
         let ph = std::f64::consts::FRAC_PI_2 * k as f64 / ne as f64;
         prof.push([x_le + lf - a_ell + a_ell * ph.sin(), zc + b * ph.cos()]);
@@ -93,6 +113,16 @@ fn main() {
     // Intrados : symétrique, du bord de fuite au bord d'attaque.
     for p in top.iter().rev().skip(1).take(top.len() - 2) {
         prof.push([p[0], 2.0 * zc - p[1]]);
+    }
+    // PLAQUE_INCL=tan α : plaque cabrée de α autour de son milieu.
+    let tan: f64 = std::env::var("PLAQUE_INCL").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+    if tan != 0.0 {
+        let (c, si) = (1.0 / (1.0 + tan * tan).sqrt(), tan / (1.0 + tan * tan).sqrt());
+        let xm = x_le + 0.5 * lf;
+        for p in prof.iter_mut() {
+            let (dx, dz) = (p[0] - xm, p[1] - zc);
+            *p = [xm + dx * c + dz * si, zc - dx * si + dz * c];
+        }
     }
     let (y0, y1) = (-20.0, ny as f64 + 20.0);
     let mut tris: Vec<Tri> = Vec::new();
@@ -111,6 +141,18 @@ fn main() {
     }
     let setup = MeshSetup { unit: Unit::parse("m").unwrap(), margin: 0.2, ..Default::default() };
     let (mut body, _) = Body3D::from_mesh(&tris, l, &setup).unwrap();
+    let plan = zone.as_ref().map(|zs| {
+        let n: usize = std::env::var("PLAQUE_NIV").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+        let beta: Vec<f64> = tris
+            .iter()
+            .map(|t| {
+                let x = ((t[0][0] + t[1][0] + t[2][0]) / 3.0 - x_le) / lf;
+                if zs.iter().any(|z| x >= z[0] && x <= z[1]) { f64::INFINITY } else { 0.0 }
+            })
+            .collect();
+        let bands = lbm::raff_paroi::bands(lf, raff, n, std::env::var("PLAQUE_BANDE").ok().and_then(|v| v.parse().ok()));
+        lbm::raff_paroi::plan(raff, &lbm::raff_paroi::zones(&beta, n, |_| true), &bands, 0.0)
+    });
     let mesh = MeshBody::new(tris, false);
     body.nx = nx;
     body.ny = ny;
@@ -133,7 +175,11 @@ fn main() {
     let stations: Vec<f64> = (0..15).map(|k| 0.15 + 0.05 * k as f64).collect();
     let run = |essai: u32| -> Option<(Vec<Vec<(f64, f64)>>, f64, [usize; 3], f64, f64, f64)> {
         let t0 = std::time::Instant::now();
-        let mut sim = Gpu3D::with_refinement(&body, nu, u, fp16, lbm::gpu3d::Turbulence::rans_from_env(), raff).unwrap();
+        let rans = lbm::gpu3d::Turbulence::rans_from_env();
+        let mut sim = match &plan {
+            Some(p) => Gpu3D::with_plan(&body, nu, u, fp16, rans, p).unwrap(),
+            None => Gpu3D::with_refinement(&body, nu, u, fp16, rans, raff).unwrap(),
+        };
         sim.periodic_span = true;
         sim.set_essai(essai, nu_cap);
         // Loi de paroi hors équilibre (TBLE) : SOUFFLERIE_TBLE=eq|gp|gpc.
@@ -151,6 +197,71 @@ fn main() {
         sim.run((0.5 * spt) as usize, &ramp);
         let wf = sim.take_wall_forces();
         sim.carte_cl((0.25 * spt) as usize, &ramp);
+        if let Ok(path) = std::env::var("PLAQUE_BILAN") {
+            // Champ moyen de chaque grille (rangée du milieu, 20 relevés sur
+            // 2 L/U) : u, w, ρ − 1, u², et effort Fx des mailles pariétales de la
+            // rangée, pour les bilans à travers un raccord qui coupe la paroi.
+            use std::io::Write as _;
+            let ng = sim.grids().len();
+            let mut som: Vec<Vec<[f64; 5]>> = vec![Vec::new(); ng];
+            let _ = sim.take_wall_forces();
+            for _ in 0..20 {
+                sim.run((0.1 * spt) as usize, &ramp);
+                for (k, acc) in som.iter_mut().enumerate() {
+                    let (d, org, s) = sim.grids()[k];
+                    let j = ((0.5 * ny as f64 - org[1]) * s).round() as usize;
+                    let mac = sim.grid(k).macros();
+                    acc.resize(d[0] * d[2], [0.0; 5]);
+                    for z in 0..d[2] {
+                        for x in 0..d[0] {
+                            let m = mac[sim.grid(k).rang(x, j, z)];
+                            let (a, r) = (&mut acc[x + d[0] * z], m[3] as f64);
+                            for (o, v) in a.iter_mut().zip([m[0] as f64, m[2] as f64, r - 1.0, r * (m[0] as f64).powi(2), r * m[0] as f64]) {
+                                *o += v / 20.0;
+                            }
+                        }
+                    }
+                }
+            }
+            // Frottement transmis par la dernière grille entière (Cf, extrados,
+            // par maille de la veine le long de x).
+            let wf = sim.take_wall_forces();
+            let mut cf = vec![0.0f64; l + 4];
+            // Colonne par colonne entre PLAQUE_COL=a,b (mailles depuis le bord d'attaque).
+            if let Ok(v) = std::env::var("PLAQUE_COL") {
+                let t: Vec<f64> = v.split(',').map(|w| w.parse().unwrap()).collect();
+                let mut m: std::collections::BTreeMap<i64, [f64; 3]> = Default::default();
+                for (p, f) in wf.pos.iter().zip(&wf.force) {
+                    if p[2] > zc && p[0] - x_le > t[0] && p[0] - x_le < t[1] && (p[1] - 0.5 * ny as f64).abs() < 2.0 {
+                        let e = m.entry(((p[0] - x_le) * 100.0).round() as i64).or_default();
+                        e[0] += f[0];
+                        e[1] += f[2];
+                        e[2] += 1.0;
+                    }
+                }
+                for (k, e) in m {
+                    let q = 0.5 * (u as f64).powi(2) * e[2] / 4f64.powi(raff as i32);
+                    println!("col {:.2} Cf {:.5} Cp {:.4}", k as f64 / 100.0, e[0] / q, -e[1] / q);
+                }
+            }
+            for (p, f) in wf.pos.iter().zip(&wf.force) {
+                let k = (p[0] - x_le).floor();
+                if p[2] > zc && k >= 0.0 && (k as usize) < cf.len() {
+                    cf[k as usize] += f[0];
+                }
+            }
+            let sy = { let g = sim.grids(); let k = g.iter().rposition(|g| g.0[1] as f64 / g.2 > 0.5 * ny as f64).unwrap_or(0).min(raff); g[k].0[1] as f64 / g[k].2 };
+            println!("Cf ×1e5 par maille : {}", cf.iter().enumerate().map(|(k, v)| format!("{k}:{:.0}", 1e5 * v / (0.5 * (u as f64).powi(2) * sy))).collect::<Vec<_>>().join(" "));
+            let mut out = std::io::BufWriter::new(std::fs::File::create(&path).unwrap());
+            writeln!(out, "{ng} {x_le} {zc} {z_top} {lf} {u} {nu}").unwrap();
+            for (k, acc) in som.iter().enumerate() {
+                let (d, org, s) = sim.grids()[k];
+                writeln!(out, "{} {} {} {} {s}", d[0], d[2], org[0], org[2]).unwrap();
+                for a in acc {
+                    writeln!(out, "{:.6e} {:.6e} {:.6e} {:.6e} {:.6e}", a[0], a[1], a[2], a[3], a[4]).unwrap();
+                }
+            }
+        }
         let fx_top: f64 = wf
             .pos
             .iter()
