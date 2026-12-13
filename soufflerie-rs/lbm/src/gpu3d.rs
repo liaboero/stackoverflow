@@ -298,6 +298,8 @@ fn munpack(p: vec2<u32>) -> vec4<f32> {
 }
 
 fn compute_module_raw(device: &wgpu::Device, label: &str, code: String) -> wgpu::ShaderModule {
+    // Cases par maille pariétale du tampon de la loi de paroi (`utn`).
+    let code = code.replace("UTN_C", &format!("{}u", utn())).replace("arrayLength(&putau) / 17u", &format!("arrayLength(&putau) / {}u", utn()));
     let code = macro16_code(code);
     let desc = wgpu::ShaderModuleDescriptor {
         label: Some(label),
@@ -556,7 +558,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
     // Gradient de pression (8388608) : viscosité de la couche pariétale de
     // la loi de Mellor, κ h √(u_τ² + P h), écrite par la passe de paroi.
     if ((P.essai & 8388608u) != 0u && (P.essai & 16777216u) == 0u) {
-      let nw = utau[arrayLength(&utau) / 17u * 5u + k];
+      let nw = utau[arrayLength(&utau) / UTN_C * 5u + k];
       if (nw >= 0.0) { out = min(NU_TILDE_MAX, nw); }
     }
     if ((P.essai & 1024u) != 0u) { out = min(out, P.essaiNu); }
@@ -965,6 +967,8 @@ fn wall3_wgsl() -> String {
     // SOUFFLERIE_DELTA_PAS (diagnostic) : pas entre deux recherches de δ.
     let pas: u32 = std::env::var("SOUFFLERIE_DELTA_PAS").ok().and_then(|v| v.parse().ok()).unwrap_or(16).max(1);
     let w = WALL3_WGSL.replace("const DELTA_PAS = 16.0;", &format!("const DELTA_PAS = {pas}.0;"));
+    let w = if paroi_lien() { w.replace("const LIEN = false;", "const LIEN = true;") } else { w };
+    let w = if std::env::var("SOUFFLERIE_PAROI_LIEN").is_ok_and(|v| v == "partout") { w.replace("const LIEN_PARTOUT = false;", "const LIEN_PARTOUT = true;") } else { w };
     match std::env::var("SOUFFLERIE_PLANCHER").as_deref() {
         Ok("beta") => w.replace("const PLANCHER_BETA = false;", "const PLANCHER_BETA = true;"),
         Ok("partout") => w,
@@ -995,6 +999,8 @@ const WALL3_WGSL: &str = "
 @group(0) @binding(7) var<storage, read> blk: array<u32>;
 // Rang de chaque maille pariétale (dans l'ordre de leur numéro).
 @group(0) @binding(8) var<storage, read> wcell: array<u32>;
+const LIEN = false;
+const LIEN_PARTOUT = false;
 const PLANCHER_BETA = false;
 const PLANCHER_DELTA = false;
 // Hauteur de la couche interne (fraction de δ).
@@ -1077,7 +1083,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
     // hors loi de paroi (maille ordinaire pour la collision et ν̃).
     if (gw0.w == 0.0) {
       utau[4u * wk] = 0.0;
-      utau[arrayLength(&utau) / 17u * 5u + wk] = -1.0;
+      utau[arrayLength(&utau) / UTN_C * 5u + wk] = -1.0;
       return;
     }
     // Arête vive (distance négative) : pas de loi de paroi, paroi adhérente.
@@ -1097,6 +1103,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
     // Gradient de pression filtré au point relevé (critère du plancher,
     // `SOUFFLERIE_PLANCHER=beta`).
     var pgb = 0.0;
+    var gl1 = vec3<f32>(0.0);
+    var gl2 = vec3<f32>(0.0);
     {
       // Loi de paroi alimentée à une hauteur fixe h = WM_H au-dessus du pied
       // de la normale (Kawai et Larsson 2012) : au premier nœud, l'erreur
@@ -1135,6 +1143,32 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
         th = us3 - dot(us3, gw.xyz) * gw.xyz;
         ut = length(th);
         yw = WM_H;
+        if (LIEN && ut > 1e-12) {
+          // Dérivées le long de la paroi (différences centrées à ±1 maille,
+          // à h) : G_e = ∂_e u, G_b = ∂_b u. Écoulement irrotationnel : ∇u
+          // symétrique, ∂_n u_e = G_e · n, ∂_n u_b = G_b · n ; trace nulle.
+          let n = gw.xyz;
+          let e = th / ut;
+          let b = cross(n, e);
+          let a1 = mac_at(ps + e);
+          let a2 = mac_at(ps - e);
+          let b1 = mac_at(ps + b);
+          let b2 = mac_at(ps - b);
+          if (a1.w > 0.0 && a2.w > 0.0 && b1.w > 0.0 && b2.w > 0.0) {
+            let ge = 0.5 * (a1.xyz - a2.xyz);
+            let gb = 0.5 * (b1.xyz - b2.xyz);
+            let see = dot(ge, e);
+            let sbb = dot(gb, b);
+            let seb = 0.5 * (dot(ge, b) + dot(gb, e));
+            let sen = dot(ge, n);
+            let sbn = dot(gb, n);
+            let gx = e * (see * e.x + seb * b.x + sen * n.x) + b * (seb * e.x + sbb * b.x + sbn * n.x) + n * (sen * e.x + sbn * b.x - (see + sbb) * n.x);
+            let gy = e * (see * e.y + seb * b.y + sen * n.y) + b * (seb * e.y + sbb * b.y + sbn * n.y) + n * (sen * e.y + sbn * b.y - (see + sbb) * n.y);
+            let gz = e * (see * e.z + seb * b.z + sen * n.z) + b * (seb * e.z + sbb * b.z + sbn * n.z) + n * (sen * e.z + sbn * b.z - (see + sbb) * n.z);
+            gl1 = vec3<f32>(gx.x, gy.y, gz.z);
+            gl2 = vec3<f32>(gx.y, gx.z, gy.z);
+          }
+        }
         if (PLANCHER_BETA && ut > 1e-12) {
           let e = th / ut;
           let mp = mac_at(ps + 2.0 * e);
@@ -1185,6 +1219,17 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
       }
     }
     utau[4u * wk] = ut2;
+    if (LIEN) {
+      // Couche limite résolue au-dessus de h (état du plancher au pas
+      // précédent) : écoulement rotationnel à h, ∇u symétrique faux.
+      if (!LIEN_PARTOUT && utau[arrayLength(&utau) / UTN_C * 16u + wk] < 0.0) {
+        gl1 = vec3<f32>(0.0);
+        gl2 = vec3<f32>(0.0);
+      }
+      let ol = arrayLength(&utau) / UTN_C * 17u + 6u * wk;
+      utau[ol] = gl1.x; utau[ol + 1u] = gl1.y; utau[ol + 2u] = gl1.z;
+      utau[ol + 3u] = gl2.x; utau[ol + 4u] = gl2.y; utau[ol + 5u] = gl2.z;
+    }
     // Couche pariétale [0, h] de viscosité uniforme ν_t = κ u_τ h (celle de
     // la loi de paroi à la hauteur de raccord) : profil linéaire de pente
     // τ_p / (ν + ν_t), et la paroi glisse à la vitesse que ce profil donne en
@@ -1254,7 +1299,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
         // mailles au même pas (la passe dure autant que sa recherche la plus
         // longue : l'étaler entre les mailles la ralentirait à chaque pas). État en [16n, 17n) : signe, résolue ou non ; valeur
         // absolue, 1 + pas écoulés (0 : jamais relevé).
-        let oc = arrayLength(&utau) / 17u * 16u + wk;
+        let oc = arrayLength(&utau) / UTN_C * 16u + wk;
         let e = utau[oc];
         var r = e < 0.0;
         var n = abs(e);
@@ -1318,8 +1363,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
     // près de la paroi). Diagnostic 2147483648 : glissement relaxé seul
     // (ancien défaut).
     let fl = (P.essai & 2147483648u) == 0u;
-    let ob = arrayLength(&utau) / 17u * 9u + 3u * wk;
-    let os = arrayLength(&utau) / 17u * 12u + 3u * wk;
+    let ob = arrayLength(&utau) / UTN_C * 9u + 3u * wk;
+    let os = arrayLength(&utau) / UTN_C * 12u + 3u * wk;
     if (fl) { prev = vec3<f32>(utau[os], utau[os + 1u], utau[os + 2u]); }
     uw = prev + select(0.1, 1.0, (P.essai & 8u) != 0u) * (usv - prev);
     if (fl) {
@@ -1329,7 +1374,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
       utau[os] = uw.x; utau[os + 1u] = uw.y; utau[os + 2u] = uw.z;
       // Réponse de la loi à la fluctuation : pente u_τ²/(ν + ν_w) instantanée
       // moins sa moyenne relaxée ḡ (en [15n, 16n)), le long du nœud.
-      let og = arrayLength(&utau) / 17u * 15u + wk;
+      let og = arrayLength(&utau) / UTN_C * 15u + wk;
       let gi = select(0.0, ut2 * ut2 / (P.nu + nuw), nuw >= 0.0);
       let gb = utau[og] + 0.1 * (gi - utau[og]);
       utau[og] = gb;
@@ -1353,12 +1398,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
       let gl = ut2 * ut2 / (P.nu + nuw);
       gq = tt * clamp(dot(tv0 - uw, tt) / y0, 0.0, gl);
     }
-    let o9 = arrayLength(&utau) / 17u * 6u + 3u * wk;
+    let o9 = arrayLength(&utau) / UTN_C * 6u + 3u * wk;
     utau[o9] = gq.x;
     utau[o9 + 1u] = gq.y;
     utau[o9 + 2u] = gq.z;
   }
-  utau[arrayLength(&utau) / 17u * 5u + wk] = nuw;
+  utau[arrayLength(&utau) / UTN_C * 5u + wk] = nuw;
 }
 ";
 
@@ -1489,6 +1534,12 @@ fn wgsl_step(fp16: bool, p16: bool, walls: bool, surf: bool, ep: bool) -> String
         // Transpiration : vitesse normale de la face (déplacement de la
         // couche limite) ; la paroi mobile de Bouzidi injecte ce débit.
         uwl = uw - dot(uw, nf) * nf + vn * nf;
+        // Vitesse de paroi au point où le lien la coupe (`paroi_lien`).
+        if (LIEN_C != 0u && nuw >= 0.0) {{
+          let dw = -q * vec3<f32>({ccx}, {ccy}, {ccz});
+          let du = vec3<f32>(dot(dw, gux), dot(dw, guy), dot(dw, guz));
+          uwl += du - dot(du, nf) * nf;
+        }}
         // Paroi virtuelle au nœud solide (q = 1), voir `wall_q1`.
         if (WALLQ1_C != 0u && nuw >= 0.0) {{
           uwl = wall_q1(uwl, nf, vec3<f32>({ccx}, {ccy}, {ccz}), q, wk);
@@ -1784,7 +1835,7 @@ fn oct_decode(k: f32) -> vec3<f32> {{
 // qui glissent à τ ≈ ½ (README, « Mode pair-impair des parois à
 // mi-maille ») ; à q = 1, le lien mêle les deux populations du nœud.
 fn wall_q1(uwl: vec3<f32>, nf: vec3<f32>, c: vec3<f32>, q: f32, wk: u32) -> vec3<f32> {{
-  let o9 = arrayLength(&utau) / 17u * 6u + 3u * wk;
+  let o9 = arrayLength(&utau) / UTN_C * 6u + 3u * wk;
   let g = vec3<f32>(utau[o9], utau[o9 + 1u], utau[o9 + 2u]);
   let gt = g - dot(g, nf) * nf;
   return uwl - gt * (max(0.0, dot(c, nf)) * (1.0 - q));
@@ -1875,14 +1926,25 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
   var rw = 1.0;
   if (P.sa != 0u && hasWall) {{
     uw = vec3<f32>(utau[4u * wk + 1u], utau[4u * wk + 2u], utau[4u * wk + 3u]);
-    nuw = utau[arrayLength(&utau) / 17u * 5u + wk];
+    nuw = utau[arrayLength(&utau) / UTN_C * 5u + wk];
     if (RHOW_C != 0u) {{ rw = macroBuf[idx].w; }}
+  }}
+  // Gradient de vitesse non visqueux à la paroi, symétrique (xx, yy, zz, xy,
+  // xz, yz), de la passe de paroi (`SOUFFLERIE_PAROI_LIEN`).
+  var gux = vec3<f32>(0.0);
+  var guy = vec3<f32>(0.0);
+  var guz = vec3<f32>(0.0);
+  if (LIEN_C != 0u && P.sa != 0u && hasWall) {{
+    let ol = arrayLength(&utau) / UTN_C * 17u + 6u * wk;
+    gux = vec3<f32>(utau[ol], utau[ol + 3u], utau[ol + 4u]);
+    guy = vec3<f32>(utau[ol + 3u], utau[ol + 1u], utau[ol + 5u]);
+    guz = vec3<f32>(utau[ol + 4u], utau[ol + 5u], utau[ol + 2u]);
   }}
   // Décambrage visqueux : vitesse de transpiration de la maille pariétale,
   // rangée après u_τ et le glissement (4 + 1 valeurs par maille).
   var vn = 0.0;
   if (P.sa != 0u && hasWall) {{
-    vn = utau[arrayLength(&utau) / 17u * 4u + wk];
+    vn = utau[arrayLength(&utau) / UTN_C * 4u + wk];
   }}
 {prefetch}  g[0] = pop(0u, idx);
 {pull}
@@ -2286,6 +2348,12 @@ fn pull_ep(walls: bool, surf: bool) -> String {
       if (P.sa != 0u) {{
         let nf = oct_decode(ca[{im1}]);
         uwl = uw - dot(uw, nf) * nf + vn * nf;
+        // Vitesse de paroi au point où le lien la coupe (`paroi_lien`).
+        if (LIEN_C != 0u && nuw >= 0.0) {{
+          let dw = -q * vec3<f32>({ccx}, {ccy}, {ccz});
+          let du = vec3<f32>(dot(dw, gux), dot(dw, guy), dot(dw, guz));
+          uwl += du - dot(du, nf) * nf;
+        }}
         if (WALLQ1_C != 0u && nuw >= 0.0) {{
           uwl = wall_q1(uwl, nf, vec3<f32>({ccx}, {ccy}, {ccz}), q, wk);
           q1 = true;
@@ -2346,6 +2414,20 @@ fn pull_ep(walls: bool, surf: bool) -> String {
         }
     }
     s
+}
+
+/// `SOUFFLERIE_PAROI_LIEN=1` (essai) : la paroi mobile des liens a la vitesse
+/// du fluide au point où le lien la coupe, u_s + q (c_j · ∇)u, et non celle du
+/// nœud ; ∇u non visqueux (irrotationnel) relevé à h, là où la couche limite
+/// n'est pas résolue au-dessus de h (critère du plancher par défaut ;
+/// `partout` : toutes les mailles).
+pub(crate) fn paroi_lien() -> bool {
+    std::env::var("SOUFFLERIE_PAROI_LIEN").is_ok_and(|v| v != "0")
+}
+
+/// Flottants par maille pariétale dans le tampon de la loi de paroi.
+pub(crate) fn utn() -> usize {
+    if paroi_lien() { 23 } else { 17 }
 }
 
 /// Écriture des sortantes en place (voir `pull_ep`), puis de celles que la
@@ -3768,6 +3850,7 @@ fn specialize(code: &str, c: [u32; 7]) -> String {
     let diag: u32 = std::env::var("SOUFFLERIE_DIAG").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
     let code = code.replace("DIAG_C", &format!("{diag}u"));
     let code = code.replace("WALLQ1_C", if wall_q1() { "1u" } else { "0u" });
+    let code = code.replace("LIEN_C", if paroi_lien() { "1u" } else { "0u" });
     let code = code.replace("RHOW_C", if rho_paroi() { "1u" } else { "0u" });
     let body = code
         .replace("P.lesA", "P.\u{1}A")
@@ -5837,7 +5920,7 @@ impl Gpu3D {
         // Par maille pariétale : u_τ et vitesse de glissement relaxée, puis
         // (à la suite, une valeur par maille) la vitesse de transpiration,
         // puis la viscosité de la couche pariétale (passe `wall3d`).
-        let utau_buf = mk("utau3d", (68 * wall_count) as u64, st);
+        let utau_buf = mk("utau3d", (4 * utn() * wall_count) as u64, st);
         let nsa = if sa { 4 * ns as u64 * (1 + keps as u64 + vles as u64) } else { 16 };
         let nut = [mk("nut0", nsa, st), mk("nut1", nsa, st)];
         let nut0: Vec<f32> = if keps {

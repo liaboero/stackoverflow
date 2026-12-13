@@ -2660,6 +2660,127 @@ raffinant : avec la couche ×32, 19° donne 1,62 à 1,63 dans les deux cas
 (10 cordes, ± 0,025, bande raffinée d'un quart de corde), contre 1,43 à
 64 mailles. Cz max est convergé, la chute ne l'est pas.
 
+### Couche limite attachée trop épaisse : le bord d'attaque
+
+Plaque : θ 0,222 maille contre 0,097 à 0,6 L ; aile à 4° : Cx 0,0178
+contre 0,008. La paroi frotte juste ; l'excès naît au bord d'attaque, sur
+un nez que la grille ne résout pas.
+
+**Bilan le long de la plaque** (Re_L = 10⁶ sauf mention ; θ en mailles,
+première maille pesée sans profil supposé) :
+
+| Plaque | Croissance de θ de 0,15 à 0,6 L | Théorie | Excès déjà là à 0,15 L |
+| --- | --- | --- | --- |
+| L = 32 | — | — | 0,160 |
+| L = 64 | 0,060 | 0,065 | 0,088 |
+| L = 128 | 0,150 | 0,129 | 0,075 |
+| L = 256 | 0,261 | 0,259 | 0,081 |
+| L = 64, nez raffiné ×2 | — | — | 0,072 (mailles fines) |
+| L = 64, Re 10⁵ / 10⁷ | 0,100 / 0,044 | 0,103 / 0,041 | — |
+
+De L = 64 à 256, l'excès est une constante, ≈ 0,08 fois la maille la plus
+fine. À L = 64 le rayon du nez de la plaque vaut 0,43 maille, celui du NACA 0012
+à 64 mailles par corde 1,0 maille.
+
+**Sources séparées** (excès à 0,15 L, L = 64 ; défaut 0,088) :
+
+| Essai | Excès |
+| --- | --- |
+| sans Spalart–Allmaras / Smagorinsky ÷ 4 / Van Driest | 0,075 / 0,079 / 0,083 |
+| simple précision / correction cubique | 0,084 / 0,084 |
+| sans plancher / ρ_w = 1 / paroi au nœud (q = 1) | 0,087 / 0,078 / 0,074 |
+| calage de la paroi 0,1 à 0,9 maille | 0,078 à 0,102 |
+| U = 0,025 / 0,05 / 0,15 / 0,2 | 0,255 / 0,119 / 0,069 / 0,062 |
+| surfels / sans loi de paroi | 0,325 / 0,401 |
+| contrainte de paroi **nulle** (patch) | 0,193 |
+
+Ni la viscosité turbulente, ni l'arrondi, ni le frottement n'en sont la
+cause : sans aucun frottement, l'excès demeure. C'est une perte numérique
+non visqueuse du contournement du nez. Elle croît quand U baisse (même
+tendance que l'erreur en 1/U de « Vitesse du réseau et fortes
+incidences »). Les raccords de grille n'y sont pour rien : la plaque n'en
+a pas. L'écart échange / loi (0,00454 / 0,00401) joue peu : la
+croissance de θ est juste.
+
+**Aile, résolution de la paroi** (simple précision, `AILE_F32=1`, bilan
+sur boîte ; couche sur toute la surface, sans raccord qui coupe la
+paroi dans la tranche mesurée) :
+
+| Mailles par corde à la paroi | 64 | 128 | 256 | Ladson |
+| --- | --- | --- | --- | --- |
+| 0° : Cx | 0,0149 | 0,0132 | **0,0109** | 0,0081 |
+| 4° : Cx | 0,0162 | 0,0155 | **0,0124** | ≈ 0,008 |
+| 4° : Cz | 0,465 | 0,474 | 0,453 | 0,43–0,44 |
+
+Frottement seul de la surface à 64 mailles, 0° : 0,0062, plausible pour
+une plaque turbulente des deux côtés (0,006 à 0,007). À 0°, raffiner le nez
+seul (x/c < 0,1) rend le même gain : 0,0130 en 128, 0,0102 en 256. À 4°
+non (0,0151 en 256) : le reste de l'extrados compte aussi. Une couche
+uniforme à 128 mailles par corde ne suffit donc pas, et même à 256 il
+reste 35 à 50 % d'excès.
+
+**Réserve : un raccord qui coupe la paroi fausse le bilan.** Zone ×16
+arrêtée à x/c = 0,35 : Cx 0,0078 à 0° et 0,0071 à 4°, contre 0,0109 et
+0,0124 pour la couche entière, alors que la perte de pression totale est
+la même jusqu'à x/c 0,3 ; avec l'option ci-dessous, 0,0058 à 4°, moins que le
+frottement seul (0,0069). Le raccord rend de la quantité de mouvement au fluide.
+Les Cx « justes » d'une zone coupée sont donc trompeurs (nez seul en 512 : 0,0084
+à 0°, non retenu). Non corrigé (`refine3d.rs`).
+
+**Comparabilité des références.** Plaque : 0,097 suppose une couche
+turbulente dès le bord d'attaque, ce que calcule Spalart–Allmaras ici ;
+environ 0,03 des 0,222 est un artefact du relevé (profil de Spalding supposé sous
+le premier nœud). Ladson : transition forcée au bord d'attaque, donc
+comparable. La demi-précision ajoute 0,002 à 0,003 au Cx du bilan (0,0178
+contre 0,0162 à 4°), pas aux efforts de paroi ; l'arrondi des
+populations est au plus près et sans biais sur la carte : cause non trouvée.
+
+**Correction en option : `SOUFFLERIE_PAROI_LIEN=1`** (désactivée par
+défaut). Le rebond de Bouzidi prend pour tous les liens d'une maille la
+vitesse de paroi au pied du nœud ; or chaque lien coupe la paroi ailleurs,
+jusqu'à une maille plus loin, et autour d'un nez d'une maille de rayon la
+vitesse y est très différente. L'option la prend au point coupé, u_w +
+(Δx·∇)u, partie tangentielle ; ∇u est relevé à h par différences centrées
+le long de la paroi, et complété par l'irrotationalité et la divergence
+nulle. Cela n'est vrai qu'au-dessus de la couche limite : l'option ne joue
+pas là où celle-ci est résolue (critère du plancher, h < 0,2 δ₉₉). Aucune
+constante ajoutée. `partout` ôte cette limite ; avec
+`SOUFFLERIE_PLANCHER=beta`, qui ne cherche pas δ, elle n'existe pas.
+
+| Cas (demi-précision) | Défaut | Option | `partout` | Référence |
+| --- | --- | --- | --- | --- |
+| Plaque 64, θ à 0,6 L | 0,222 | **0,192** | 0,183 | 0,097 |
+| Plaque 128, θ à 0,6 L | 0,314 | **0,273** | 0,281 | 0,193 |
+| Plaque 64, échange / loi | 0,00454 / 0,00401 | 0,00484 / 0,00408 | 0,00484 / 0,00408 | 0,00389 |
+| Aile 4° : Cz / Cx | 0,451 / 0,0178 | 0,460 / **0,0157** | 0,452 / 0,0168 | 0,43–0,44 / 0,008 |
+| Aile 16° : Cz | 1,556 | 1,604 | 1,596 | 1,57–1,58 |
+| Aile 17° : Cz | 1,605 | 1,637 | 1,659 | 1,61–1,63 |
+| Aile 18° : Cz | 1,515 | 1,551 | 1,584 | 1,0–1,2 |
+| Aile 19° / 20° : Cz | 1,437 / 1,422 | 1,479 / 1,478 | 1,525 / 1,518 | — |
+| Marche : x_r/h (1er nœud / frottement) | 6,53 / 8,50 | 6,52 / 8,48 | 5,83 / 7,94 | 6,26 |
+| Marche : mode rang 2 à −10 h | 0,010 | 0,000 | **0,298** | — |
+| Ahmed 25°, L = 64 : Cx, profils | 0,410, 0,132 | 0,406, **0,156** | 0,413, 0,165 | 0,30 |
+| Ahmed 35°, L = 64 : Cx, profils | 0,404, 0,090 | 0,410, 0,091 | 0,412, 0,099 | 0,26 |
+
+Elle retire un quart de l'excès de la plaque et un cinquième de celui de
+l'aile à 4°, sans toucher la marche. Mais elle éloigne les profils
+d'Ahmed 25° de la mesure et relève Cz de 2 à 4 % : option, pas défaut.
+
+*Décrochage* : la chute de portance après 17° ne change pas (−5 % à 18°
+contre −6 %). Avec `beta` et l'option (`partout`), 16 / 17 / 18 / 19 /
+20° : 1,553 / **1,607** / 1,552 / 1,406 / 1,119 (`beta` seul : 1,491 /
+1,503 / 1,411 / 1,199 / 0,922). Le maximum de `beta` passe de 7 % sous la
+mesure à ≈ 1 %, et le décrochage reste, plus doux et un degré plus tard ;
+c'est bien la couche limite amont trop épaisse qui abaissait ce maximum.
+Non vérifié à 128 mailles. À 4° cette combinaison donne Cz 0,444, Cx
+0,0195.
+
+*Écarté* (`validation/essais/couche_attachee_contrainte_bilans.patch`,
+avec les diagnostics des bilans) : glissement résolu à chaque pas pour que
+les liens transmettent exactement la contrainte de la loi. Exact sur une
+colonne (défaut : 25 à 30 % de trop), stable, il rapproche échange et loi
+(0,00395 / 0,00370) mais double l'excès du nez (0,205).
+
 ### Programmes de diagnostic
 
 Les essais décrits dans ce document se refont avec les programmes de
@@ -5644,3 +5765,15 @@ les mailles au même pas : la passe dure autant que sa recherche la plus
 longue. À chaque pas : 0,108 ms au lieu de 0,02 pour la veine (≈ 7 % du
 pas) ; étalée entre les mailles ou les groupes, 0,077 ms. `CARTE_CL` :
 diagnostic en fin de calcul seulement.
+
+### Vitesse de paroi au point coupé (`SOUFFLERIE_PAROI_LIEN`, option)
+
+Désactivée : rien de plus (constantes de compilation, tampon inchangé).
+Active : 24 octets de plus par maille pariétale (tampon de la loi, 68 à 92
+octets), quatre relevés interpolés de plus dans la passe de la loi de
+paroi et une dizaine d'opérations par lien coupé. Temps non mesuré : carte
+partagée avec un autre calcul pendant tout le travail.
+
+Couche ×16 sur toute la surface de l'aile (la correction par la
+résolution) : 12,4 M mailles pour une tranche de 60 mailles de la veine,
+contre 5,4 M en ×8.
