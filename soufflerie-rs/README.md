@@ -1524,10 +1524,11 @@ grille la plus fine qui tient sur la carte ; détail dans « Corps d'Ahmed ») :
 
 (Arêtes vives sans loi de paroi et sol glissant, novembre 2026 ; avant :
 0,340 (0,373) et 0,613 (0,588).) Calcul direct à faible blocage (0,6 %),
-grilles fines posées sur le sol, L = 136 à 192 près du corps, **moyenne de
-14 grilles à 25° et 9 à 35°** : Cx surface 0,289 ± 0,008 (mesure 0,285) et
-0,32 ± 0,012 (≈ 0,26) ; une grille seule s'en écarte de ± 0,03. Voir
-« Raffinement posé sur le sol ».
+grilles fines posées sur le sol, L = 136 et 144 près du corps (deux grilles),
+arêtes du culot corrigées : **Cx surface 0,304 et 0,306 à 25°** (mesure
+0,285, +7 %), 0,333 et 0,308 à 35° (≈ 0,26). L'ancienne moyenne sur 14 grilles
+(0,289 ± 0,008) devait une partie de son accord au mélange de placements. Voir
+« Dispersion du Cx d'Ahmed ».
 
 **Deux causes écartées** (contrôles refaits avec le code actuel) :
 
@@ -4072,7 +4073,8 @@ bord de fuite (163° entre les normales) était pris aussi : Cz −17 % à 4°
 (0,459 → 0,386). L'écoulement ne franchit pas une arête dont la face aval
 regarde vers l'arrière : seules comptent désormais les arêtes de moins de
 90° (les plus vives le sont déjà par le critère par maille) ; l'aile
-retrouve alors son résultat au bit près. Défaut : option active,
+retrouve alors son résultat au bit près. (Décembre 2026 : 90° compris, pour
+les bords d'un culot droit, « Dispersion du Cx d'Ahmed ».) Défaut : option active,
 `SOUFFLERIE_ARETE_CONVEXE=0` la coupe.
 
 *Arête vive à l'échelle de la loi.* Les pieds (cylindres de 30 mm à
@@ -4236,6 +4238,11 @@ plancher (Cx échange sans objet).
 
 ### Raffinement posé sur le sol, Ahmed à faible blocage (décembre 2026)
 
+> **Valeurs antérieures à la correction des arêtes du culot** (section
+> suivante). Le Cx dépendait alors de la place de la caisse dans la maille, et
+> les moyennes ci-dessous mélangent ces placements. Valeurs à jour : 25° 0,304
+> et 0,306, 35° 0,333 et 0,308 (deux grilles).
+
 **Ce qui l'empêchait.** Le sol est à mi-maille sous le rang 0 (z = −½) : une
 grille ×2 n'y a ni rang de nœuds ni demi-maille à la bonne place, ses
 fantômes du bas tombaient sous le sol, le raccord y lisait des parents
@@ -4354,6 +4361,105 @@ Données : `validation/ahmed/resultats_boites.csv`. Commande type :
 `cargo run --release --example ahmed -- --phi 25 --l 34 --marge 1 --t 16 --moy 8 --boites "0.6,1.5,0.5;0.35,1.0,0.3"`
 (emprises amont, aval, côté de chaque grille, en longueurs de maquette).
 Réglages du raffinement : aucun autre.
+
+### Dispersion du Cx d'Ahmed : arêtes du culot (décembre 2026)
+
+**Cause.** Le Cx d'Ahmed changeait de ± 0,04 avec la place de la caisse dans
+la maille. À maquette et L identiques, un décalage latéral d'une demi-maille
+fine (`ahmed --dy`) le change de 0,02 à 0,11 (bruit d'une répétition :
+0,0002). Cas léger : 25°, base 48, une boîte ×2 (L = 96), marge 0,4, 16 t*,
+40 s par calcul ; q est la distance d'une face au premier nœud, en mailles
+fines.
+
+| Variation seule de | Cx surface |
+| --- | --- |
+| q des flancs 0,05 / 0,25 / 0,35 / 0,45 / 0,52 / 0,75 / 0,85 / 0,99 | 0,286 / 0,263 / 0,249 / 0,222 / 0,222 / 0,305 / 0,318 / 0,325 |
+| q du toit 0,05 / 0,2 / 0,4 / 0,6 / 0,75 / 0,99 | 0,308 / 0,304 / 0,303 / 0,294 / 0,295 / 0,282 |
+| q du culot 0,10 / 0,60 / 0,90 (flancs à 0,52) | 0,365 / 0,222 / 0,256 |
+
+Ablations, q des flancs 0,99 / 0,52 / 0,25 :
+
+| Variante | Cx surface |
+| --- | --- |
+| Défaut d'alors | 0,325 / 0,222 / 0,263 |
+| Paroi adhérente partout (`SOUFFLERIE_SANS_LOI=1`) | 0,465 / 0,477 / 0,479 |
+| `SOUFFLERIE_PAROI_Q1=1` | 0,355 / 0,285 / 0,328 |
+| Sans plancher | 0,326 / 0,260 / 0,279 |
+| `SOUFFLERIE_PAROI_LIEN=1` | 0,323 / 0,200 / 0,229 |
+
+Sans glissement, plus de dépendance : le rebond de Bouzidi n'est pas seul en
+cause, ni ses branches, ni le plancher. Rendues adhérentes par zones, seules
+les deux dernières mailles de paroi avant l'arête du culot l'enlèvent (0,376 /
+0,370 / 0,377) ; la dernière seule n'y suffit pas (0,350 / 0,343 / 0,379), et
+la face du culot n'y est pour rien. Deux mailles, c'est h, la hauteur de
+raccord de la loi.
+
+**Correction (défaut).** La règle existait déjà pour l'arête de la lunette :
+paroi adhérente à moins de h d'une arête saillante franchie par l'écoulement,
+où la loi d'une paroi plane ne vaut plus. Elle s'arrêtait à « moins de 90° »
+et laissait donc de côté les bords latéraux et le bas du culot, exactement à
+90°, alors que l'arête lunette-culot (65°) en bénéficiait. Les arêtes à 90°
+sont maintenant comprises (tolérance d'arrondi de 1°). Aucun coefficient
+nouveau ; les coins aigus (bord de fuite, 163°) restent exclus.
+`SOUFFLERIE_ARETE_MAX=89` rend l'ancien calcul.
+
+| Cas léger, 5 L × 2 placements (L = 92 à 100) | Avant | Après |
+| --- | --- | --- |
+| Cx surface, moyenne et écart-type | 0,306 ± 0,041 | 0,387 ± 0,012 |
+| Écart de Cx entre deux placements de la même maquette (efficace / max) | 0,062 / 0,106 | **0,007 / 0,010** |
+| C_B | 0,101 ± 0,028 | 0,164 ± 0,005 |
+| Profils | 0,084 | 0,053 |
+| Boîte ±0,1 L | 0,334 ± 0,043 | 0,425 ± 0,025 |
+
+À marge 1 L (blocage 0,6 %), **deux grilles seulement** :
+
+| Cas | L = 136 avant → après | L = 144 avant → après | Mesure |
+| --- | --- | --- | --- |
+| 25°, Cx surface | 0,317 → **0,304** | 0,245 → **0,306** | 0,285 |
+| 25°, C_S | 0,124 → 0,125 | 0,113 → 0,128 | 0,140 |
+| 25°, C_B | 0,132 → 0,119 | 0,071 → 0,116 | 0,070–0,089 |
+| 25°, boîte ±0,1 L | 0,331 → 0,357 | 0,249 → 0,315 | |
+| 35°, Cx surface | 0,349 → **0,333** | 0,262 → **0,308** | ≈ 0,26 |
+| 35°, C_B | 0,131 → 0,118 | 0,091 → 0,100 | |
+
+- À 25°, les deux grilles s'accordent à 0,001 au lieu de 0,072 ; à 35°, à
+  0,024 au lieu de 0,087.
+- **L'accord publié auparavant à 25° (0,289 ± 0,008 pour 0,285) tenait en
+  partie à la moyenne** de placements qui donnaient 0,25 et d'autres 0,31. La
+  valeur actuelle est 0,305, 7 % au-dessus de la mesure : culot trop aspirant
+  (0,117), lunette pas assez (0,126).
+
+Non-régression : aile infinie à 4° et plaque identiques à tous les chiffres
+affichés ; marche n = 16, x_r 6,53 → 6,52 h (frottement 8,50 → 8,48 h) ; aile
+AR 4 à saumon plat (`banc3d ar4`), Cz boîte 0,2651 → 0,2643, Cx boîte 0,0514 →
+0,0513 ; `cargo test --release` passe.
+
+**Limites.**
+
+- *Bilan sur boîte* : il dépend encore du placement, même après correction
+  (0,376 / 0,433 à L = 98, 0,464 / 0,419 à L = 100 ; 0,357 / 0,315 à marge 1).
+  L'écart est le même sur les boîtes ±0,1, 0,2 et 0,3 L : ce n'est pas
+  l'arrondi des faces de la boîte. L'échange aux parois ne le suit pas.
+  Cause non cherchée.
+- Au cas léger, le Cx monte (0,306 → 0,387, blocage 3,4 %) et s'éloigne de la
+  mesure. La correction est jugée sur l'indépendance à la grille, pas sur la
+  proximité de la mesure.
+- La lunette qui décolle à tort à L ≥ 272 n'a pas été revue.
+
+**Essais écartés** (`validation/essais/`) :
+
+- `arete_glissement_le_long.patch` : là où le pied de la normale tombe sur une
+  arête vive, glissement le long de l'arête seule. Écart entre placements
+  0,062 → 0,026 seulement, et l'aile infinie à 4° passe de Cz 0,451 à 0,561
+  (bord de fuite).
+- `paroi_bilan_masse.patch` : terme de paroi mobile à bilan de masse nul par
+  nœud. Sans effet sur la dispersion (0,290 / 0,233 / 0,267), profils 0,08 →
+  0,15.
+
+Données : `validation/ahmed/dispersion_q.csv` ; `validation/ahmed/q_ahmed.py`
+calcule q pour les anciens calculs. Options de placement de `ahmed` : `--dx`,
+`--dy` (mailles), `--dlarg`, `--dhaut` (mm, caisse élargie ou rehaussée) ; q
+est affiché au départ.
 
 ### Couche de la loi de paroi (défaut depuis novembre 2026)
 
@@ -5617,6 +5723,13 @@ Corps d'Ahmed 35°, L = 64, mise en place et 0,01 t* : 10 à 15 s avec ou
 sans l'option (écart dans le bruit du GPU partagé). Nouveau cas `marche` :
 n = 16 (1,8 M mailles, 240 h/U) en 130 à 200 s ; n = 32 (7,2 M mailles)
 en 20 à 25 min.
+
+### Arêtes à 90° sans loi de paroi (`SOUFFLERIE_ARETE_MAX`)
+
+Seule change la liste des mailles concernées, à la mise en place ; noyaux,
+mémoire et passes identiques. `banc3d ahmed` (4,48 M mailles, GTX 1070 seule,
+trois alternances) : 3,98 ms par pas avant et après (médianes 15,30 et 15,29 s
+pour 3 840 pas), mise en place 2,2 s dans les deux cas.
 
 ### Modèle k-ε RNG
 

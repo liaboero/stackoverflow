@@ -507,6 +507,7 @@ Aucune n'est nécessaire au calcul par défaut. Principales :
 | `SOUFFLERIE_SURFELS=1`, `SOUFFLERIE_SURFELS_O1=1` | paroi par surfels ; schéma d'ordre 1 d'origine |
 | `SOUFFLERIE_SURFELS_MIROIR=1`, `SOUFFLERIE_SURFELS_RECON=1` | rebond miroir ; reconstruction linéaire (implique le miroir) |
 | `SOUFFLERIE_ARETE_CONVEXE=0` (ou un angle) | ôte la paroi adhérente près des arêtes convexes franchies (ou change l'angle minimal) |
+| `SOUFFLERIE_ARETE_MAX=89` | exclut les arêtes à 90° (bords d'un culot droit) de cette règle, comme avant décembre 2026 ; défaut 91 |
 | `SOUFFLERIE_PLANCHER=partout\|beta` | plancher du glissement partout (ancien défaut), ou seulement où β ≤ 1 ; défaut : où h ≥ 0,2 δ₉₉ |
 | `SOUFFLERIE_PAROI_LIEN=1\|partout` | vitesse de paroi prise au point où chaque lien coupe la paroi, là où la couche limite n'est pas résolue, ou partout (désactivée) |
 | `SOUFFLERIE_DELTA_PAS` | pas entre deux recherches de δ₉₉ (16) |
