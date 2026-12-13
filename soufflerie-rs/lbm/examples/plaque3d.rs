@@ -8,7 +8,8 @@
 //! [a, b] ; `PLAQUE_NIV` : nombre de niveaux, `PLAQUE_BANDE` : leur épaisseur
 //! en mailles. `PLAQUE_BILAN=fichier` : champ moyen de chaque grille dans la
 //! tranche (20 relevés), et Cf transmis ; `PLAQUE_COL=a,b` : Cf et Cp par
-//! colonne entre ces mailles depuis le bord d'attaque.
+//! colonne entre ces mailles depuis le bord d'attaque. `PLAQUE_INCL=tan α` :
+//! plaque cabrée (paroi oblique aux mailles ; seul le champ moyen en tient compte).
 //!
 //! Plaque épaisse (épaisseur L/16) à bords d'attaque et de fuite
 //! demi-elliptiques 4:1, alignée sur l'écoulement, d'envergure périodique (elle
@@ -112,6 +113,16 @@ fn main() {
     // Intrados : symétrique, du bord de fuite au bord d'attaque.
     for p in top.iter().rev().skip(1).take(top.len() - 2) {
         prof.push([p[0], 2.0 * zc - p[1]]);
+    }
+    // PLAQUE_INCL=tan α : plaque cabrée de α autour de son milieu.
+    let tan: f64 = std::env::var("PLAQUE_INCL").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+    if tan != 0.0 {
+        let (c, si) = (1.0 / (1.0 + tan * tan).sqrt(), tan / (1.0 + tan * tan).sqrt());
+        let xm = x_le + 0.5 * lf;
+        for p in prof.iter_mut() {
+            let (dx, dz) = (p[0] - xm, p[1] - zc);
+            *p = [xm + dx * c + dz * si, zc - dx * si + dz * c];
+        }
     }
     let (y0, y1) = (-20.0, ny as f64 + 20.0);
     let mut tris: Vec<Tri> = Vec::new();

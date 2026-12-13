@@ -2772,7 +2772,33 @@ Déplacer la coupure de 2 % de corde change Cx de 0,003 : l'erreur dépend de
 la position de la coupure sur le réseau, ce qu'une plaque alignée sur les
 mailles ne montre pas. À 4°, coupure à 0,35, l'effort intégré sur la surface
 reste à 0,0127 quand le bilan donne 0,0087 ; couche entière, 0,0120 et
-0,0126. La cause propre à la paroi inclinée n'est pas trouvée.
+0,0126.
+
+*Plaque cabrée* (`PLAQUE_INCL=0.0625`, 3,6° : la paroi franchit une rangée
+de la grille ×2 toutes les 8 mailles de la veine ; un seul niveau coupé, ×4).
+θ lu à une station fixe de la grille ×2 (0,70 à 0,75 L), seule la coupure
+bouge, d'une maille de la veine à la fois :
+
+| Coupure (mailles depuis le bord d'attaque) | 32 | 33 | 34 | 35 | 36 | 37 | 38 | 39 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| à plat (couche entière 0,127) | 0,126 | 0,125 | 0,125 | 0,124 | 0,123 | 0,123 | 0,122 | 0,122 |
+| cabrée (couche entière 0,199) | 0,176 | 0,173 | 0,172 | **0,180** | 0,177 | 0,175 | 0,174 | 0,173 |
+| cabrée, (1) | — | 0,181 | 0,182 | 0,182 | 0,176 | — | — | — |
+| cabrée, (1) + (2) | — | 0,194 | 0,202 | 0,199 | 0,192 | — | — | — |
+
+À plat, θ suit régulièrement la coupure. Cabrée, il fait une dent de scie
+d'une marche : le saut (0,008 maille) tombe là où le premier nœud grossier
+passe de 1,00 à 0,06 maille de la paroi. La perte dépend donc de la place
+de la paroi entre deux rangées. Aucun nœud mal servi n'apparaît au raccord
+(vitesse et pression régulières jusqu'à la coupure) : c'est la distance du
+premier nœud à la paroi qui fixe l'écart entre sa valeur ponctuelle, la
+moyenne de sa maille et l'équilibre de la paroi glissante. Les deux essais
+relèvent θ mais laissent une dent de 0,006 à 0,009 : pas de correction
+locale. L'écart à la couche entière cabrée comprend aussi un effet
+d'ensemble (θ diffère déjà en amont de la coupure). Cette dent ne suffit
+pas à expliquer l'aile, où ΔCx = 0,003 vaut environ 0,1 maille de θ ; le raccord
+y coupe deux niveaux, sur une grille deux fois plus grossière par corde, avec
+gradient de pression : part non expliquée.
 
 Conséquences : ne pas juger un Cx à mieux que ± 0,005 avec une zone coupée,
 comparer seulement des couches entières. Le gain du **nez seul** raffiné
@@ -5978,8 +6004,11 @@ diagnostic en fin de calcul seulement.
 Désactivée : rien de plus (constantes de compilation, tampon inchangé).
 Active : 24 octets de plus par maille pariétale (tampon de la loi, 68 à 92
 octets), quatre relevés interpolés de plus dans la passe de la loi de
-paroi et une dizaine d'opérations par lien coupé. Temps non mesuré : carte
-partagée avec un autre calcul pendant tout le travail.
+paroi et une dizaine d'opérations par lien coupé. Temps par pas de la veine
+(`banc/vitesse.sh`, carte seule, médiane de 3, sans → avec) : Ahmed raffiné
+8,75 → 8,56 ms et aile sans couche 8,62 → 8,67 ms (dans le bruit) ; aile à
+couches de paroi (`ailer`) 111,8 → 130,9 ms, soit **+17 %** (deux séries
+identiques).
 
 Couche ×16 sur toute la surface de l'aile (la correction par la
 résolution) : 12,4 M mailles pour une tranche de 60 mailles de la veine,
