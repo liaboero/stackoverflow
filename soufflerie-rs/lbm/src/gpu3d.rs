@@ -567,9 +567,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
     let yc = u32(y);
     let zc = u32(z);
     let ground = (P.rows & 2u) != 0u;
+    // Grille fine posée sur le sol : rang 0 dans son plan, symétrie.
+    let nfl = (P.rows & 16u) != 0u;
     let ym = select(yc - 1u, P.ny - 1u, y == 0);
     let yp = select(yc + 1u, 0u, yc + 1u == P.ny);
-    let zm = select(zc - 1u, select(P.nz - 1u, 0u, ground), z == 0);
+    let zm = select(zc - 1u, select(select(P.nz - 1u, 0u, ground), 1u, nfl), z == 0);
     let zp = select(zc + 1u, select(0u, zc, ground), zc + 1u == P.nz);
     let ixm = id_of(xc - 1u, yc, zc);
     let ixp = id_of(xc + 1u, yc, zc);
@@ -584,8 +586,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
     let vyp = nutIn[iyp];
     var vzm = nutIn[izm];
     // Sol mobile : paroi adhérente qui défile, ν̃ = 0 sur sa face (z = −½).
-    let sol = SOL_PAROI && ground;
-    if (sol && z == 0) { vzm = -v; }
+    let sol = SOL_PAROI && (ground || nfl);
+    if (sol && ground && z == 0) { vzm = -v; }
+    // Hauteur au-dessus du sol.
+    let yf = f32(z) + select(0.5, 0.0, nfl);
     let vzp = nutIn[izp];
     let u = macroBuf[idx].xyz;
     var adv = select(u.x * (vxp - v), u.x * (v - vxm), u.x > 0.0);
@@ -617,7 +621,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
     // défile bloque les tourbillons comme une paroi fixe (destruction de ν̃).
     // La loi de paroi et sa couche ne concernent que la maquette (`dist`).
     var dw = dist[idx];
-    if (sol) { dw = min(dw, f32(z) + 0.5); }
+    if (sol) { dw = min(dw, yf); }
     let d = max(0.5, dw);
     let kd2 = KAPPA * KAPPA * d * d;
     let chi = v / nu;
@@ -661,11 +665,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
     // défile à la vitesse amont). Sans elle, la couche adhérente du sol est
     // laminaire à τ ≈ ½ et instable : le premier rang refluait à côté d'une
     // paroi qui défile à U∞.
-    let yf = f32(z) + 0.5;
     if (sol && yf < WM_H && yf < dist[idx]) {
       let ur = u.xy - vec2<f32>(P.uIn, 0.0);
       out = min(NU_TILDE_MAX, KAPPA * spalding_ut(length(ur), yf) * yf);
     }
+    if (sol && nfl && z == 0) { out = 0.0; }
     if ((P.essai & 2048u) != 0u) { out = min(out, P.essaiNu); }
   }
   nutOut[idx] = out;
@@ -863,9 +867,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
     let yc = u32(y);
     let zc = u32(z);
     let ground = (P.rows & 2u) != 0u;
+    // Grille fine posée sur le sol : rang 0 dans son plan, symétrie.
+    let nfl = (P.rows & 16u) != 0u;
     let ym = select(yc - 1u, P.ny - 1u, y == 0);
     let yp = select(yc + 1u, 0u, yc + 1u == P.ny);
-    let zm = select(zc - 1u, select(P.nz - 1u, 0u, ground), z == 0);
+    let zm = select(zc - 1u, select(select(P.nz - 1u, 0u, ground), 1u, nfl), z == 0);
     let zp = select(zc + 1u, select(0u, zc, ground), zc + 1u == P.nz);
     let ixm = id_of(xc - 1u, yc, zc);
     let ixp = id_of(xc + 1u, yc, zc);
@@ -1383,11 +1389,14 @@ fn ground_code(i: usize) -> String {
     if cz == 0 {
         return String::new();
     }
+    // Réflexion à mi-maille : la population vient de la maille (x − c_x,
+    // y − c_y) du même rang (la sienne au-delà de l'entrée et de la sortie).
+    let src = format!("cell(x - {cx}, y - {cy}, z)");
     if cz > 0 && sol_glissant() {
         let m = C3.iter().position(|d| d[0] == cx && d[1] == cy && d[2] == -cz).unwrap();
         format!(
             " else if ((P.rows & 2u) != 0u && z - 1 < 0) {{
-      v = pop({m}u, idx);
+      v = pop({m}u, {src});
     }}"
         )
     } else if cz > 0 {
@@ -1402,10 +1411,27 @@ fn ground_code(i: usize) -> String {
         let m = C3.iter().position(|d| d[0] == cx && d[1] == cy && d[2] == -cz).unwrap();
         format!(
             " else if ((P.rows & 2u) != 0u && z + 1 >= i32(P.nz)) {{
-      v = pop({m}u, idx);
+      v = pop({m}u, {src});
     }}"
         )
     }
+}
+
+/// Grille fine posée sur le sol glissant (bit 16 de `rows`) : le rang z = 0
+/// est dans le plan du sol, qui est un plan de symétrie ; chaque population
+/// venant de dessous est l'image (c_z opposé) de celle qui arrive de dessus
+/// au même nœud. Exact (u_z, Π_xz, Π_yz nuls), purement local. Les efforts
+/// des liens comptent pour la demi-maille au-dessus du sol.
+fn sol_noeud_code() -> String {
+    let mut s = String::from("  if ((P.rows & 16u) != 0u && z == 0) {\n");
+    for i in 1..19 {
+        let [cx, cy, cz] = C3[i];
+        if cz > 0 {
+            let m = C3.iter().position(|d| d[0] == cx && d[1] == cy && d[2] == -cz).unwrap();
+            s += &format!("    g[{i}] = g[{m}];\n");
+        }
+    }
+    s + "    fsum *= 0.5;\n  }\n"
 }
 
 /// Collision. `walls` : passe des seules mailles pariétales (liste `wcell`),
@@ -1699,6 +1725,7 @@ fn wgsl_step(fp16: bool, p16: bool, walls: bool, surf: bool, ep: bool) -> String
     };
     // Propagation en place (`pull_ep`).
     let (pull, out) = if ep { (pull_ep(walls, surf), out_ep(p16, walls)) } else { (pull, out) };
+    let pull = pull + &sol_noeud_code();
     let feq_in: String = (1..19)
         .map(|i| format!("if (i == {i}u) {{ cx = {}; w = {}; }}\n  ", f(C3[i][0] as f64), f(w3(i))))
         .collect();
@@ -2180,8 +2207,13 @@ fn pull_ep(walls: bool, surf: bool) -> String {
     let mut s = String::from(
         "  let OD = PAR.x == 1u;
   let OUTO = 18u * WALLN_C;
-  let GRO = OUTO + 5u * P.ny * P.nz;
+  // Faces du sol et du plafond : un jeu par parité (la maille relit les
+  // sortantes d'une voisine, qui les réécrit au même pas).
+  let FACE = OUTO + 5u * P.ny * P.nz;
+  let GRO = FACE + PAR.x * 10u * P.nx * P.ny;
   let TOPO = GRO + 5u * P.nx * P.ny;
+  let GROl = FACE + (1u - PAR.x) * 10u * P.nx * P.ny;
+  let TOPOl = GROl + 5u * P.nx * P.ny;
   let xa1 = select(u32(x) + 1u, 0u, u32(x) + 1u == P.nx);
 ",
     );
@@ -2197,8 +2229,13 @@ fn pull_ep(walls: bool, surf: bool) -> String {
     }
     let pos = |list: &[usize], d: usize| list.iter().position(|&k| k == d).unwrap();
     for i in 1..19 {
-        let [cx, _, cz] = C3[i];
+        let [cx, cy, cz] = C3[i];
         let j = opp3(i);
+        // Maille d'où vient une population réfléchie (sol, plafond).
+        let refl = format!(
+            "(u32(clamp(x - {cx}, 0, i32(P.nx) - 1)) + P.nx * {}) * 5u",
+            ["ym", "yc", "yp"][(1 - cy) as usize]
+        );
         let plain = if i % 2 == 1 {
             format!("pop(select({j}u, {i}u, OD), idx)")
         } else {
@@ -2210,7 +2247,7 @@ fn pull_ep(walls: bool, surf: bool) -> String {
             let _ = write!(
                 chain,
                 " else if ((P.rows & 2u) != 0u && z - 1 < 0) {{
-      v = side[GRO + (u32(x) + P.nx * u32(y)) * 5u + {}u];
+      v = side[GROl + {refl} + {}u];
     }}",
                 pos(&EP_GROUND, m)
             );
@@ -2218,7 +2255,7 @@ fn pull_ep(walls: bool, surf: bool) -> String {
             let _ = write!(
                 chain,
                 " else if ((P.rows & 2u) != 0u && z - 1 < 0) {{
-      v = side[GRO + (u32(x) + P.nx * u32(y)) * 5u + {}u] + {} * P.uIn;
+      v = side[GROl + (u32(x) + P.nx * u32(y)) * 5u + {}u] + {} * P.uIn;
     }}",
                 pos(&EP_GROUND, j),
                 f(6.0 * w3(i) * C3[i][0] as f64)
@@ -2228,7 +2265,7 @@ fn pull_ep(walls: bool, surf: bool) -> String {
             let _ = write!(
                 chain,
                 " else if ((P.rows & 2u) != 0u && z + 1 >= i32(P.nz)) {{
-      v = side[TOPO + (u32(x) + P.nx * u32(y)) * 5u + {}u];
+      v = side[TOPOl + {refl} + {}u];
     }}",
                 pos(&EP_TOP, m)
             );
@@ -2837,9 +2874,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
 {fo}    }}
     if ((P.rows & 2u) != 0u) {{
       if (z == 0u) {{
-{fg}      }}
+{fg}{fg1}      }}
       if (z + 1u == P.nz) {{
-{ft}      }}
+{ft}{ft1}      }}
     }}
   }}
 }}
@@ -2848,6 +2885,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
         fo = face(&EP_OUT, "OUTO", "y + P.ny * z"),
         fg = face(&EP_GROUND, "GRO", "x + P.nx * y"),
         ft = face(&EP_TOP, "TOPO", "x + P.nx * y"),
+        // Second jeu (autre parité).
+        fg1 = face(&EP_GROUND, "GRO + 10u * P.nx * P.ny", "x + P.nx * y"),
+        ft1 = face(&EP_TOP, "TOPO + 10u * P.nx * P.ny", "x + P.nx * y"),
     )
 }
 
@@ -3603,7 +3643,9 @@ pub struct Gpu3D {
     /// sortie, ni bandes absorbantes.
     pub(crate) nested: bool,
     /// Sol mobile en z = −½ et plafond glissant (au lieu de bords périodiques en z).
-    ground: bool,
+    pub(crate) ground: bool,
+    /// Grille fine posée sur le sol glissant : rang z = 0 dans son plan.
+    pub(crate) sol_noeud: bool,
     /// Maquette d'envergure périodique (plaque plane, profil infini) : pas
     /// de bandes absorbantes sur les bords latéraux y, que la maquette
     /// traverse (elles freineraient la couche limite de ses bords).
@@ -4606,7 +4648,7 @@ fn dense_setup(body: &Body3D, nested: bool) -> CellSetup {
         for z in 0..nz {
             for y in 0..ny {
                 for x in 0..nx {
-                    if x == 0 || y == 0 || z == 0 || x == nx - 1 || y == ny - 1 || z == nz - 1 {
+                    if x == 0 || y == 0 || (z == 0 && !body.ground) || x == nx - 1 || y == ny - 1 || z == nz - 1 {
                         wall[idx(x, y, z)] = crate::refine3d::GHOST;
                     }
                 }
@@ -4699,7 +4741,7 @@ fn surfel_setup(body: &Body3D, nested: bool) -> Result<CellSetup, String> {
         for z in 0..nz {
             for y in 0..ny {
                 for x in 0..nx {
-                    if x == 0 || y == 0 || z == 0 || x == nx - 1 || y == ny - 1 || z == nz - 1 {
+                    if x == 0 || y == 0 || (z == 0 && !body.ground) || x == nx - 1 || y == ny - 1 || z == nz - 1 {
                         wall[idx(x, y, z)] = crate::refine3d::GHOST;
                     }
                 }
@@ -5358,8 +5400,11 @@ impl Gpu3D {
         if depth == 0 {
             return Ok(top);
         }
-        if body.ground {
-            return Err("le raffinement local ne gère pas encore le sol mobile".into());
+        if body.ground && (!sol_glissant() || body.plancher_fixe) {
+            return Err("raffinement local et sol : sol glissant seulement (ni SOUFFLERIE_SOL=mobile, ni plancher fixe)".into());
+        }
+        if body.ground && (body.surfels || le || te || !plan.layers.is_empty()) {
+            return Err("raffinement local et sol : grilles boîtes et liens de Bouzidi seulement".into());
         }
         let mut levels: Vec<Gpu3D> = Vec::new();
         let mut links = Vec::new();
@@ -5378,6 +5423,11 @@ impl Gpu3D {
                 (pb.y0 - side * l0 * sp).floor().max(3.0) as usize,
                 (pb.z0 - side * l0 * sp).floor().max(3.0) as usize,
             ];
+            // Boîte qui atteint le sol : posée dessus, rang 0 dans le plan du
+            // sol (z = −½ de la veine ; rang 0 d'une grille parente posée).
+            let sol = parent_body.ground && lo[2] <= 3 + crate::refine3d::MARGIN3;
+            let lo = if sol { [lo[0], lo[1], 0] } else { lo };
+            let oz = if sol && k == 1 { -0.5 } else { lo[2] as f64 };
             let hi = [
                 ((pb.x1 + down * l0 * sp).ceil() as usize).min(pnx - 4),
                 ((pb.y1 + side * l0 * sp).ceil() as usize).min(pny - 4),
@@ -5387,8 +5437,11 @@ impl Gpu3D {
             if (0..3).any(|a| hi[a] <= lo[a] + m) {
                 return Err("grille fine trop petite".into());
             }
-            let dims = [0, 1, 2].map(|a| 2 * (hi[a] - lo[a]) + 1);
-            let cb = parent_body.refined([lo[0] as f64, lo[1] as f64, lo[2] as f64], dims);
+            let mut dims = [0, 1, 2].map(|a| 2 * (hi[a] - lo[a]) + 1);
+            dims[2] += (sol && k == 1) as usize;
+            let org = [lo[0] as f64, lo[1] as f64, oz];
+            let mut cb = parent_body.refined(org, dims);
+            cb.ground = sol;
             let nu_k = nu * (1u64 << k) as f64;
             crate::progress::grid(k, n_grids);
             let mut child = Self::build(device.clone(), queue.clone(), name.clone(), &cb, nu_k, u_in, fp16, sa, true, &LayerSpec::default())?;
@@ -5399,7 +5452,7 @@ impl Gpu3D {
             }
             levels.push(child);
             parent_body = cb;
-            porg = [0, 1, 2].map(|a| porg[a] + lo[a] as f64 / sp);
+            porg = [0, 1, 2].map(|a| porg[a] + org[a] / sp);
             origin.push(porg);
         }
         let full = levels.len();
@@ -5681,7 +5734,7 @@ impl Gpu3D {
         let pops = [pops0, pops1];
         // Sortantes gardées (en place) : 18 par maille pariétale, puis les
         // faces de sortie, du sol et du plafond de la veine.
-        let side_len = 18 * wall_count + if nested { 0 } else { 5 * (ny * nz + 2 * nx * ny) };
+        let side_len = 18 * wall_count + if nested { 0 } else { 5 * (ny * nz + 4 * nx * ny) };
         let side = mk("ep_side3d", if ep { 4 * side_len as u64 } else { 16 }, st);
         let par = [0u32, 1].map(|k| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -5956,7 +6009,7 @@ impl Gpu3D {
         });
         // Collision spécialisée : paramètres fixes de la grille en constantes
         // (sous-maille selon la viscosité, comme `set_viscosity`).
-        let spec = [((0.5 + 3.0 * nu) < 0.51) as u32, nested as u32 | (((body.ground && !nested) as u32) << 1), 0];
+        let spec = [((0.5 + 3.0 * nu) < 0.51) as u32, nested as u32 | (((body.ground && !nested) as u32) << 1) | (((body.ground && nested) as u32) << 4), 0];
         let sparse_bnx = sparse.as_ref().map_or(0, |m| m.bd[0] as u32);
         // Grille creuse : le cœur de la collision ne lance que ses mailles à
         // calculer (fluides sans lien de paroi), rangées après les mailles
@@ -6334,6 +6387,7 @@ impl Gpu3D {
             lost: false,
             nested,
             ground: body.ground && !nested,
+            sol_noeud: body.ground && nested,
             periodic_span: false,
             periodic_x: false,
             essai: 0,
@@ -6395,7 +6449,8 @@ impl Gpu3D {
                 let p = p as usize;
                 let (x, y, z) = (p % nx, (p / nx) % ny, p / (nx * ny));
                 let r = rank(x, y, z);
-                if wall[r] != 0 || x == 0 || y == 0 || z == 0 || x + 1 >= nx || y + 1 >= ny || z + 1 >= nz {
+                let sol = z == 0 && (self.ground || self.sol_noeud);
+                if wall[r] != 0 || x == 0 || y == 0 || (z == 0 && !sol) || x + 1 >= nx || y + 1 >= ny || z + 1 >= nz {
                     continue;
                 }
                 let nb = [
@@ -6403,7 +6458,7 @@ impl Gpu3D {
                     rank(x + 1, y, z),
                     rank(x, y - 1, z),
                     rank(x, y + 1, z),
-                    rank(x, y, z - 1),
+                    rank(x, y, if sol { z + 1 } else { z - 1 }),
                     rank(x, y, z + 1),
                 ];
                 if nb.iter().all(|&c| inr[c]) {
@@ -6618,7 +6673,7 @@ impl Gpu3D {
                     slot[opp3(k) * n + t] = e[k * n + c];
                 }
             }
-            let mut side = vec![0f32; 18 * self.wall_count + if self.nested { 0 } else { 5 * (ny * nz + 2 * nx * ny) }];
+            let mut side = vec![0f32; 18 * self.wall_count + if self.nested { 0 } else { 5 * (ny * nz + 4 * nx * ny) }];
             for (wk, &c) in self.wall_cells.iter().enumerate().take(self.wall_count) {
                 for k in 1..19 {
                     side[18 * wk + k - 1] = e[k * n + c as usize];
@@ -6635,9 +6690,11 @@ impl Gpu3D {
                         }
                         if self.ground && z == 0 {
                             side[g + (x + nx * y) * 5 + q] = e[EP_GROUND[q] * n + c];
+                            side[g + 10 * nx * ny + (x + nx * y) * 5 + q] = e[EP_GROUND[q] * n + c];
                         }
                         if self.ground && z + 1 == nz {
                             side[t + (x + nx * y) * 5 + q] = e[EP_TOP[q] * n + c];
+                            side[t + 10 * nx * ny + (x + nx * y) * 5 + q] = e[EP_TOP[q] * n + c];
                         }
                     }
                 }
@@ -6702,7 +6759,7 @@ impl Gpu3D {
             c18: (18.0 * self.cs * self.cs) as f32,
             write_macro: write_macro as u32,
             les: self.les as u32,
-            rows: self.nested as u32 | ((self.ground as u32) << 1) | ((self.periodic_span as u32) << 2) | ((self.periodic_x as u32) << 3),
+            rows: self.nested as u32 | ((self.ground as u32) << 1) | ((self.periodic_span as u32) << 2) | ((self.periodic_x as u32) << 3) | ((self.sol_noeud as u32) << 4),
             sa: self.sa as u32 + self.keps as u32 + self.vles as u32,
             nu: self.nu as f32,
             les_a: self.les_a as f32,
@@ -6912,6 +6969,21 @@ impl Gpu3D {
     }
 
     /// Grilles fines : (dimensions, mailles pariétales) de la plus fine, et facteur.
+    /// Grilles, de la veine (0) à la plus fine : dimensions, origine du nœud 0
+    /// (mailles de la veine) et rapport de raffinement.
+    pub fn grids(&self) -> Vec<([usize; 3], [f64; 3], f64)> {
+        let mut v = vec![([self.nx, self.ny, self.nz], [0.0; 3], 1.0)];
+        if let Some(r) = self.refine.as_ref() {
+            v.extend(r.levels.iter().enumerate().map(|(k, g)| ([g.nx, g.ny, g.nz], r.origin[k], r.scale(k))));
+        }
+        v
+    }
+
+    /// Grille `k` de `grids` (relevés : `macros`, `nu_tilde`, `is_solid`).
+    pub fn grid(&mut self, k: usize) -> &mut Gpu3D {
+        self.grid_mut(k.checked_sub(1))
+    }
+
     /// Champs (u, ρ) de la grille la plus fine, dimensions, origine (mailles
     /// de la veine) et rapport de raffinement (diagnostic).
     pub fn finest_macros(&mut self) -> (Vec<[f32; 4]>, [usize; 3], [f64; 3], f64) {

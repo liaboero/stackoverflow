@@ -18,14 +18,18 @@
 //! `cargo run --release --example ahmed -- --phi 25 --l 64` (léger) ;
 //! options : --marge (veine, 0,5), --t (durée, t* = L/U), --moy (fenêtre de
 //! moyenne), --re (2,78e6), --pieds 0|1, --plancher 0|1 (plancher fixe sous
-//! loi de paroi), --memoire (Go, plafond), --sortie.
+//! loi de paroi), --memoire (Go, plafond), --sortie ; --boites
+//! "amont,aval,côté;…" : grilles fines imbriquées (×2, ×4…) autour de la
+//! maquette, posées sur le sol, emprises en longueurs de maquette ; les
+//! relevés (surface, boîtes, profils) viennent de la plus fine qui couvre
+//! chaque point ; --dx (mailles) : décalage de la maquette en x.
 use std::collections::HashMap;
 use std::io::Write;
 use std::time::Instant;
 
 use lbm::bodies3d::{ahmed, ahmed_tris, Body3D};
 use lbm::cpu::Ramp;
-use lbm::gpu3d::Gpu3D;
+use lbm::gpu3d::{Gpu3D, RefinePlan};
 use lbm::stl::{MeshSetup, Unit};
 
 struct Args(Vec<String>);
@@ -77,7 +81,7 @@ struct Parts {
     frott: f64,
     /// Pieds : total, et partie au-dessus de la face basse des boîtes.
     pieds: f64,
-    pieds_haut: f64,
+    pieds_haut: [f64; 3],
     /// Cp maximal sur l'avant (point d'arrêt), sommé sur les relevés.
     cp_arret: f64,
 }
@@ -114,10 +118,26 @@ fn main() {
         ref_area: Some(ahmed::LARGEUR * ahmed::HAUTEUR),
         margin: marge,
         ground: Some(if pieds { -depth - 0.25 * h } else { ahmed::GARDE - 0.25 * h }),
+        // Décalage de la maquette en x (mailles de la veine) : dispersion de
+        // placement (le culot est sinon à 0,7 maille après un nœud).
+        offset: [a.get("dx", 0.0), 0.0, 0.0],
         ..Default::default()
     };
     let (body, info) = Body3D::from_mesh(&tris, l, &setup).unwrap_or_else(|e| panic!("maquette : {e}"));
     let n = body.nx * body.ny * body.nz;
+    // Grilles fines posées sur le sol.
+    let fines: String = a.get("boites", String::new());
+    let plan = RefinePlan {
+        boxes: fines
+            .split(';')
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| {
+                let v: Vec<f64> = s.split(',').map(|x| x.trim().parse().expect("--boites amont,aval,côté;…")).collect();
+                (v[0], v[1], v[2])
+            })
+            .collect(),
+        ..Default::default()
+    };
     let mem = n as f64 * (lbm::gpu3d::bytes_per_cell(true) + 32) as f64 / 1e9;
     println!(
         "Ahmed {phi}° · L = {l} mailles (h = {h:.2} mm) · veine {}×{}×{} = {:.1} M mailles ≈ {mem:.1} Go · blocage {:.1} % · {} triangles{}",
@@ -143,7 +163,7 @@ fn main() {
     if body.plancher_fixe {
         println!("  plancher fixe sous loi de paroi (l'échange de quantité de mouvement le compte)");
     }
-    let mut sim = Gpu3D::with_turbulence(&body, nu, u, true, lbm::gpu3d::Turbulence::rans_from_env()).unwrap_or_else(|e| panic!("GPU : {e}"));
+    let mut sim = Gpu3D::with_plan(&body, nu, u, true, lbm::gpu3d::Turbulence::rans_from_env(), &plan).unwrap_or_else(|e| panic!("GPU : {e}"));
     if essai != 0 {
         sim.set_essai(essai, 0.0);
     }
@@ -153,6 +173,33 @@ fn main() {
         println!("  loi de paroi : {}", m.nom());
     }
     println!("{} · τ₀ = {:.6} · liens de paroi {}", sim.adapter_name(), sim.tau0, sim.wall_count);
+    // Grilles : dimensions, origine (mailles de la veine), rapport.
+    let gs = sim.grids();
+    let solides: Vec<Vec<bool>> = (0..gs.len())
+        .map(|k| {
+            let g = sim.grid(k);
+            (0..g.nx * g.ny * g.nz).map(|c| g.is_solid(c % g.nx, (c / g.nx) % g.ny, c / (g.nx * g.ny))).collect()
+        })
+        .collect();
+    let mailles: usize = gs.iter().map(|g| g.0.iter().product::<usize>()).sum();
+    // Mises à jour de maille par pas de la veine.
+    let cout: f64 = gs.iter().map(|g| g.0.iter().product::<usize>() as f64 * g.2).sum();
+    for (k, (dg, o, s)) in gs.iter().enumerate().skip(1) {
+        println!(
+            "  grille fine {k} (×{s}, L = {}) : {}×{}×{} = {:.1} M mailles, x {:.1}..{:.1}, z dès {:.2}",
+            l as f64 * s,
+            dg[0],
+            dg[1],
+            dg[2],
+            dg.iter().product::<usize>() as f64 / 1e6,
+            o[0],
+            o[0] + (dg[0] - 1) as f64 / s,
+            o[2]
+        );
+    }
+    if gs.len() > 1 {
+        println!("  {:.1} M mailles en tout, {:.1} M mises à jour par pas de la veine", mailles as f64 / 1e6, cout / 1e6);
+    }
     let spt = l as f64 / u as f64;
     let ramp = Ramp { steps: (4.0 * spt) as u64, u };
     let q = 0.5 * (u as f64).powi(2) * body.area;
@@ -172,8 +219,9 @@ fn main() {
         bb.x0 + ahmed::LONGUEUR / h
     );
     // Aire de chaque triangle placé, retrouvé par son centre.
-    let key = |c: [f64; 3]| c.map(|v| v.to_bits());
-    let mut aire: HashMap<[u64; 3], f64> = HashMap::new();
+    // (arrondi : les centres relevés sur une grille fine en reviennent).
+    let key = |c: [f64; 3]| c.map(|v| (v * 1e5).round() as i64);
+    let mut aire: HashMap<[i64; 3], f64> = HashMap::new();
     for t in &body.mesh.as_ref().unwrap().tris {
         let c = [0, 1, 2].map(|k| (t[0][k] + t[1][k] + t[2][k]) / 3.0);
         let e1 = [0, 1, 2].map(|k| t[1][k] - t[0][k]);
@@ -183,26 +231,37 @@ fn main() {
     }
     // Boîtes : marges en longueurs de maquette ; face basse à mi-garde.
     let marges = [0.1, 0.2, 0.3];
-    let z_cut = (z_caisse - 0.5 * ahmed::GARDE / h).round() as usize;
-    let z_cut_mm = (z_cut as f64 - z_caisse) * h;
     let lf = l as f64;
-    let boites: Vec<Option<([usize; 3], [usize; 3])>> = marges
+    // Grille du bilan (la plus fine qui contient la boîte, hors recouvrement)
+    // et coins, en nœuds de cette grille.
+    let boites: Vec<Option<(usize, [usize; 3], [usize; 3])>> = marges
         .iter()
         .map(|&m| {
-            let lo = [bb.x0 - m * lf, bb.y0 - m * lf, z_cut as f64];
-            let hi = [bb.x1 + m * lf, bb.y1 + m * lf, bb.z1 + m * lf];
-            let ok = (0..3).all(|k| lo[k] >= (if k == 2 { 1.0 } else { 3.0 }) && hi[k] <= (d[k] - 4) as f64);
-            ok.then(|| (lo.map(|v| v.floor() as usize), hi.map(|v| v.ceil() as usize)))
+            (0..gs.len()).rev().find_map(|k| {
+                let (dg, o, s) = gs[k];
+                let z_cut = ((z_caisse - 0.5 * ahmed::GARDE / h - o[2]) * s).round() / s + o[2];
+                let lo = [bb.x0 - m * lf, bb.y0 - m * lf, z_cut];
+                let hi = [bb.x1 + m * lf, bb.y1 + m * lf, bb.z1 + m * lf];
+                let lo = [0, 1, 2].map(|a| (lo[a] - o[a]) * s);
+                let hi = [0, 1, 2].map(|a| (hi[a] - o[a]) * s);
+                let b = if k == 0 { 3.0 } else { 6.0 };
+                let ok = (0..3).all(|a| lo[a] >= (if a == 2 { 1.0 } else { b }) && hi[a] <= dg[a] as f64 - 1.0 - b);
+                ok.then(|| (k, lo.map(|v| (v + 1e-6).floor() as usize), hi.map(|v| v.ceil() as usize)))
+            })
         })
         .collect();
+    // Face basse de chaque boîte (mm, depuis le dessous de la caisse).
+    let z_cut_mm: Vec<f64> = boites.iter().map(|b| b.map_or(f64::INFINITY, |(k, lo, _)| (gs[k].1[2] + lo[2] as f64 / gs[k].2 - z_caisse) * h)).collect();
 
     let t0 = Instant::now();
     let chunk = (0.25 * spt).round() as usize;
     let total = (t_end * spt).round() as usize;
-    let debut = ((t_end - moy) * spt).round() as usize;
+    // Début de la moyenne calé sur un multiple des lots de pas.
+    let debut = ((t_end - moy) * spt / chunk as f64).round() as usize * chunk;
     let mut step = 0usize;
-    let mut somme: Vec<[f32; 4]> = Vec::new();
+    let mut somme: Vec<Vec<[f32; 4]>> = Vec::new();
     let mut nsnap = 0usize;
+    let mut histo: Vec<f64> = Vec::new();
     let mut boite_acc = vec![[0.0f64; 3]; marges.len()];
     let mut parts = Parts::default();
     let mut nsurf = 0usize;
@@ -222,7 +281,7 @@ fn main() {
                 "t* = {:.1} · {:.0} s · {:.0} M mailles/s",
                 step as f64 / spt,
                 el,
-                step as f64 * n as f64 / el / 1e6
+                step as f64 * cout / el / 1e6
             );
         }
         // Relevés tous les ½ t* pendant la fenêtre de moyenne.
@@ -233,23 +292,38 @@ fn main() {
                 std::process::exit(2);
             }
             if somme.is_empty() {
-                somme = vec![[0.0; 4]; n];
+                somme = gs.iter().map(|g| vec![[0.0; 4]; g.0.iter().product()]).collect();
             }
-            for (s, m) in somme.iter_mut().zip(&mac) {
-                for k in 0..4 {
-                    s[k] += m[k];
+            for (kg, (dg, _, sg)) in gs.iter().enumerate() {
+                let fin;
+                let mg: &[[f32; 4]] = if kg == 0 {
+                    &mac
+                } else {
+                    fin = sim.grid(kg).macros();
+                    &fin
+                };
+                for (s, m) in somme[kg].iter_mut().zip(mg) {
+                    for k in 0..4 {
+                        s[k] += m[k];
+                    }
                 }
-            }
-            nsnap += 1;
-            let solid = |x: usize, y: usize, z: usize| sim.is_solid(x, y, z);
-            for (i, b) in boites.iter().enumerate() {
-                if let Some((lo, hi)) = b {
-                    let f = box_flux(&mac, &solid, d, *lo, *hi);
-                    for k in 0..3 {
-                        boite_acc[i][k] -= f[k];
+                let solid = |x: usize, y: usize, z: usize| solides[kg][x + dg[0] * (y + dg[1] * z)];
+                for (i, b) in boites.iter().enumerate() {
+                    if let Some((kb, lo, hi)) = b {
+                        if *kb == kg {
+                            let f = box_flux(mg, &solid, *dg, *lo, *hi);
+                            for k in 0..3 {
+                                boite_acc[i][k] -= f[k] / (sg * sg);
+                            }
+                            if i == 0 {
+                                // Histoire de la boîte ±0,1 L (pieds compris).
+                                histo.push(-f[0] / (sg * sg) / q);
+                            }
+                        }
                     }
                 }
             }
+            nsnap += 1;
             // Pression de référence p∞ : moyenne sur la section de veine à
             // mi-chemin entre l'entrée et l'avant (la pression de la veine
             // n'est pas fixée : seule l'entrée impose ρ = 1 aux populations
@@ -272,14 +346,21 @@ fn main() {
                 manque += sf.missed;
                 nsurf += 1;
                 for ((c, f), (nrm, pw)) in sf.loads.iter().zip(&sf.walls) {
-                    let ar = aire.get(&key(*c)).copied().unwrap_or(0.0);
+                    let k0 = key(*c);
+                    // Case voisine si l'arrondi a basculé.
+                    let ar = (0..27)
+                        .find_map(|j| aire.get(&[k0[0] + [0, 1, -1][j % 3], k0[1] + [0, 1, -1][j / 3 % 3], k0[2] + [0, 1, -1][j / 9]]))
+                        .copied()
+                        .expect("triangle relevé inconnu");
                     let fp = -(pw - pref) * nrm[0] * ar;
                     let fr = f[0] - fp;
                     let p = to_mm(*c);
                     if p[2] < -0.5 {
                         parts.pieds += f[0];
-                        if p[2] >= z_cut_mm {
-                            parts.pieds_haut += f[0];
+                        for i in 0..3 {
+                            if p[2] >= z_cut_mm[i] {
+                                parts.pieds_haut[i] += f[0];
+                            }
                         }
                         continue;
                     }
@@ -305,7 +386,7 @@ fn main() {
     let c = |v: f64| v / ns / q;
     let (ck, cs, cb, cautres, cf) = (c(parts.k), c(parts.s), c(parts.b), c(parts.autres), c(parts.frott));
     let cx_surf = ck + cs + cb + cautres + cf;
-    let (cp_pieds, cp_haut) = (c(parts.pieds), c(parts.pieds_haut));
+    let (cp_pieds, cp_haut) = (c(parts.pieds), parts.pieds_haut.map(c));
     println!("\n== Ahmed {phi}°, L = {l}, Re = {re:.3e}, {t_end} t* (moyenne sur {moy} t*, {nsnap} relevés), {duree:.0} s");
     println!(
         "Surface (caisse seule) : Cx = {cx_surf:.4} · C_K avant {ck:.4} · C_S lunette {cs:.4} · C_B culot {cb:.4} · pression ailleurs {cautres:.4} · frottement {cf:.4} · C_R = Cx − C_K − C_S − C_B = {:.4} (non relevé {:.2} %)",
@@ -317,17 +398,19 @@ fn main() {
         pref_acc / nsnap.max(1) as f64 / (0.5 * (u as f64).powi(2)),
         parts.cp_arret / ns
     );
-    println!("Pieds (surface) : Cx {cp_pieds:.4}, dont {cp_haut:.4} au-dessus de la face basse des boîtes (z = {z_cut_mm:.0} mm)");
+    println!("Pieds (surface) : Cx {cp_pieds:.4}, dont {cp_haut:.4?} au-dessus de la face basse des boîtes (z = {z_cut_mm:.0?} mm)");
     println!("Échange de quantité de mouvement (caisse et pieds) : Cx = {:.4}", fex.fx / q);
     let mut bx = Vec::new();
     for (i, b) in boites.iter().enumerate() {
-        if let Some((lo, hi)) = b {
+        if let Some((kb, lo, hi)) = b {
+            let cp_haut = cp_haut[i];
             let cx = boite_acc[i][0] / nsnap.max(1) as f64 / q;
-            let vol: f64 = (0..3).map(|k| (hi[k] - lo[k]) as f64).product();
+            let vol: f64 = (0..3).map(|k| (hi[k] - lo[k]) as f64 / gs[*kb].2).product();
             bx.push((vol, cx - cp_haut));
-            println!("Boîte ±{} L : Cx = {:.4} (pieds compris), {:.4} sans le haut des pieds", marges[i], cx, cx - cp_haut);
+            println!("Boîte ±{} L : Cx = {:.4} (pieds compris), {:.4} sans le haut des pieds (grille {kb})", marges[i], cx, cx - cp_haut);
         }
     }
+    println!("Histoire de la boîte ±0.1 L (pieds compris, tous les ½ t*) : {histo:.3?}");
     // Extrapolation linéaire à volume nul (moindres carrés).
     let cx_box0 = if bx.len() >= 2 {
         let nb = bx.len() as f64;
@@ -342,24 +425,35 @@ fn main() {
 
     // Profils dans le plan de symétrie (champ moyen).
     let inv = 1.0 / nsnap.max(1) as f32;
-    let mean = |x: usize, y: usize, z: usize| -> Option<[f64; 4]> {
-        if sim.is_solid(x, y, z) {
+    let mean_g = |k: usize, x: usize, y: usize, z: usize| -> Option<[f64; 4]> {
+        let c = x + gs[k].0[0] * (y + gs[k].0[1] * z);
+        if solides[k][c] {
             return None;
         }
-        let s = somme[x + d[0] * (y + d[1] * z)];
-        Some(s.map(|v| (v * inv) as f64))
+        Some(somme[k][c].map(|v| (v * inv) as f64))
+    };
+    let mean = |x: usize, y: usize, z: usize| mean_g(0, x, y, z);
+    // Grille la plus fine qui couvre p (hors fantômes), et p dans cette grille.
+    let place = |p: [f64; 3]| -> Option<(usize, [f64; 3])> {
+        (0..gs.len()).rev().find_map(|k| {
+            let (dg, o, s) = gs[k];
+            let q = [0, 1, 2].map(|a| (p[a] - o[a]) * s);
+            let b = if k == 0 { 0.0 } else { 4.0 };
+            (0..3).all(|a| q[a] >= (if a == 2 && o[2] < 0.0 { 0.0 } else { b }) && q[a] < dg[a] as f64 - 1.0 - b).then_some((k, q))
+        })
     };
     let interp = |p: [f64; 3]| -> Option<[f64; 4]> {
-        let i = p.map(|v| v.floor() as i64);
-        if (0..3).any(|k| i[k] < 0 || i[k] + 1 >= d[k] as i64) {
-            return None;
-        }
-        let w = [0, 1, 2].map(|k| p[k] - i[k] as f64);
+        let (kg, q) = place(p)?;
+        let i = q.map(|v| v.floor() as usize);
+        let w = [0, 1, 2].map(|k| q[k] - i[k] as f64);
         let mut out = [0.0; 4];
         for cc in 0..8 {
             let o = [cc & 1, (cc >> 1) & 1, (cc >> 2) & 1];
-            let v = mean((i[0] + o[0] as i64) as usize, (i[1] + o[1] as i64) as usize, (i[2] + o[2] as i64) as usize)?;
             let ww: f64 = (0..3).map(|k| if o[k] == 1 { w[k] } else { 1.0 - w[k] }).product();
+            if ww == 0.0 {
+                continue;
+            }
+            let v = mean_g(kg, i[0] + o[0], i[1] + o[1], i[2] + o[2])?;
             for k in 0..4 {
                 out[k] += ww * v[k];
             }
@@ -451,15 +545,18 @@ fn main() {
         // même ligne : la perte de charge sous la caisse.
         let pinf = pref_acc / nsnap.max(1) as f64;
         let qd = 0.5 * (u as f64).powi(2);
-        let nut = sim.nu_tilde();
+        let nuts: Vec<Vec<f32>> = (0..gs.len()).map(|k| sim.grid(k).nu_tilde()).collect();
+        let nut = &nuts[0];
         let mut ligne = String::new();
         for xm in [-100.0, 50.0, 150.0, 350.0, 550.0, 800.0, 1000.0, 1044.0 + 17.0] {
             let p = [bb.x0 + xm / h, ymid, -0.5 + 25.0 / h];
             if let Some(m) = interp(p) {
                 let cp = ((m[3] - 1.0) / 3.0 - pinf) / qd;
                 let v2 = (m[0] * m[0] + m[1] * m[1] + m[2] * m[2]) / (u as f64).powi(2);
-                let i = p[0].round() as usize + d[0] * (p[1].round() as usize + d[1] * p[2].round() as usize);
-                ligne += &format!(" x={xm:.0}:{:.2}/{:.2}/{:.0}", cp, cp + v2, nut[i] as f64 / nu);
+                let (kg, q) = place(p).unwrap();
+                let dg = gs[kg].0;
+                let i = q[0].round() as usize + dg[0] * (q[1].round() as usize + dg[1] * q[2].round() as usize);
+                ligne += &format!(" x={xm:.0}:{:.2}/{:.2}/{:.0}", cp, cp + v2, nuts[kg][i] as f64 / gs[kg].2 / nu);
             }
         }
         println!("Soubassement, Cp / Cp0 / ν̃/ν à z = 25 mm, y = 0 :{ligne}");
@@ -492,18 +589,21 @@ fn main() {
         for xm in [150.0, 450.0, 800.0, 1000.0] {
             let xi = (bb.x0 + xm / h).round() as usize;
             let (mut qs, mut aire) = (0.0f64, 0.0f64);
-            let ny = (0.5 * ahmed::LARGEUR / h).floor() as i64;
+            let sf = gs.last().unwrap().2;
+            let ny = (0.5 * ahmed::LARGEUR / h * sf).floor() as i64;
             for dy in -ny..=ny {
-                let yi = (ymid + dy as f64).round() as usize;
-                for zi in 0..d[2] {
-                    let zmm = (zi as f64 + 0.5) * h;
+                let yi = ((ymid + dy as f64 / sf) * sf).round() / sf;
+                for zi in 0..(d[2] as f64 * sf) as usize {
+                    // Grille fine : nœuds depuis le plan du sol (trapèzes).
+                    let (dz, w) = if gs.len() > 1 { (0.0, if zi == 0 { 0.5 } else { 1.0 }) } else { (0.5, 1.0) };
+                    let zmm = (zi as f64 + dz) / sf * h;
                     if zmm > ahmed::GARDE {
                         break;
                     }
-                    if let Some(m) = mean(xi, yi, zi) {
-                        qs += m[0] / u as f64;
+                    if let Some(m) = interp([xi as f64, yi, (zi as f64 + dz) / sf - 0.5]) {
+                        qs += w * m[0] / u as f64;
                     }
-                    aire += 1.0;
+                    aire += w;
                 }
             }
             ligne += &format!(" x={xm:.0}:{:.3}", qs / aire.max(1.0));
@@ -533,15 +633,18 @@ fn main() {
     let neuf = !std::path::Path::new(&res).exists();
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&res).unwrap();
     if neuf {
-        writeln!(f, "phi,L,marge,t,moy,mailles_M,blocage,cx_surface,c_k,c_s,c_b,c_r,cx_boite0,cx_echange,cx_pieds,bulle_mm,duree_s").unwrap();
+        writeln!(f, "phi,L,marge,t,moy,mailles_M,blocage,cx_surface,c_k,c_s,c_b,c_r,cx_boite0,cx_echange,cx_pieds,bulle_mm,duree_s,boites,mailles_tout_M,cx_boite01").unwrap();
     }
     writeln!(
         f,
-        "{phi},{l},{marge},{t_end},{moy},{:.1},{:.4},{cx_surf:.4},{ck:.4},{cs:.4},{cb:.4},{:.4},{cx_box0:.4},{:.4},{cp_pieds:.4},{lrec:.0},{duree:.0}",
+        "{phi},{l},{marge},{t_end},{moy},{:.1},{:.4},{cx_surf:.4},{ck:.4},{cs:.4},{cb:.4},{:.4},{cx_box0:.4},{:.4},{cp_pieds:.4},{lrec:.0},{duree:.0},{},{:.1},{:.4}",
         n as f64 / 1e6,
         info.blockage,
         cx_surf - ck - cs - cb,
-        fex.fx / q
+        fex.fx / q,
+        fines.replace(',', " "),
+        mailles as f64 / 1e6,
+        bx.first().map_or(f64::NAN, |b| b.1)
     )
     .unwrap();
 }

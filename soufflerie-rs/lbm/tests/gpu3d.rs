@@ -232,3 +232,59 @@ fn transition_3d() {
     let d = cx[0] - cx[1];
     assert!((0.002..0.02).contains(&d), "baisse de traînée {d}");
 }
+
+/// Grille fine posée sur le sol glissant : sans maquette, l'écoulement
+/// uniforme reste uniforme sur les deux grilles ; avec une demi-sphère posée
+/// sur le sol (plan de symétrie), le double de sa traînée est celle de la
+/// sphère entière dans la même veine sans sol.
+#[test]
+fn raffinement_sur_le_sol() {
+    use lbm::bodies3d::Body3D;
+    use lbm::cpu::Ramp;
+    use lbm::gpu3d::{Gpu3D, RefinePlan};
+    use lbm::stl::{icosphere, MeshBody, MeshSetup};
+
+    let (l, u) = (12usize, 0.1f32);
+    let nu = u as f64 * l as f64 / 100.0;
+    let plan = RefinePlan { boxes: vec![(0.5, 0.8, 0.5)], ..Default::default() };
+    let corps = |sol: bool| {
+        let ground = sol.then(|| -0.5 - 0.25 / l as f64);
+        let setup = MeshSetup { ref_length: Some(1.0), margin: 1.0, ground, ..Default::default() };
+        Body3D::from_mesh(&icosphere(0.5, [0.0; 3], 3), l, &setup).unwrap().0
+    };
+    let mut vide = corps(true);
+    let loin = vide.mesh.as_ref().unwrap().tris.iter().map(|t| t.map(|p| [p[0], p[1], p[2] + 1e4])).collect();
+    vide.mesh = Some(std::sync::Arc::new(MeshBody::new(loin, false)));
+    let mut g = match Gpu3D::with_plan(&vide, nu, u, true, false, &plan) {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("pas de GPU : {e}");
+            return;
+        }
+    };
+    assert!(g.grids()[1].1[2] == -0.5, "la grille fine est posée sur le sol");
+    let ramp = Ramp { steps: 300, u };
+    // 30 t* : la mise en route est sortie de la veine (1,4 % à 15 t*, avec ou
+    // sans sol) ; reste le bruit de la demi-précision (0,3 %).
+    g.run(3600, &ramp);
+    for k in 0..2 {
+        for m in g.grid(k).macros() {
+            for e in [m[0] - u, m[1], m[2]] {
+                assert!(e.abs() < 0.005 * u, "grille {k} : écart {e}");
+            }
+        }
+    }
+    let mut cx = |sol: bool| {
+        let body = corps(sol);
+        let mut g = Gpu3D::with_plan(&body, nu, u, true, false, &plan).unwrap();
+        g.run(2400, &ramp);
+        let _ = g.take_forces();
+        g.run(400, &ramp);
+        g.take_forces().fx / (0.5 * (u as f64).powi(2) * body.area)
+    };
+    let (demi, entiere) = (cx(true), cx(false));
+    println!("Cx demi {demi:.4}, entière {entiere:.4}");
+    // Même aire de référence : 2 × demi = entière (−4 % à 12 mailles par
+    // diamètre, −2 % à 16).
+    assert!((2.0 * demi / entiere - 1.0).abs() < 0.05, "demi {demi:.4}, entière {entiere:.4}");
+}
