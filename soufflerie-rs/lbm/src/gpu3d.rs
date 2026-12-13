@@ -1476,7 +1476,7 @@ fn sol_noeud_code() -> String {
             s += &format!("    g[{i}] = g[{m}];\n");
         }
     }
-    s + "    fsum *= 0.5;\n  }\n"
+    s + "    fsum *= 0.5;\n    msum *= 0.5;\n  }\n"
 }
 
 /// Collision. `walls` : passe des seules mailles pariétales (liste `wcell`),
@@ -1584,7 +1584,8 @@ fn wgsl_step(fp16: bool, p16: bool, walls: bool, surf: bool, ep: bool) -> String
         v = (fj + (2.0 * q - 1.0) * pop({i}u, idx) + corr) / (2.0 * q);
       }}
       let mom = fj + v + {w2};
-      fsum += vec3<f32>({mcx}, {mcy}, {mcz}) * mom - uwl * (fj - v);
+      fsum += vec3<f32>({mcx}, {mcy}, {mcz}) * mom - uwl * ((fj - v) * f32((DIAG_C & 4u) == 0u));
+      msum += fj - v;
 ",
                 im1 = i - 1,
                 jm1 = j - 1,
@@ -1937,6 +1938,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
   let r_yp_zp = oyp + ozp;
   var g: array<f32, 19>;
   var fsum = vec3<f32>(0.0);
+  // Masse reçue par la paroi (le rebond de Bouzidi ne la conserve pas).
+  var msum = 0.0;
   // Loi de paroi (passe `wall3d`, juste avant ce pas, sur le champ du pas
   // précédent) : glissement de la paroi et viscosité de la couche pariétale.
   var uw = vec3<f32>(0.0);
@@ -2121,7 +2124,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
         } else {
             "
   if (hasWall) {
-    force[wk] += vec4<f32>(fsum, 0.0);
+    force[wk] += vec4<f32>(fsum, msum);
   }"
         },
         wforce = if bouzidi {
@@ -2407,7 +2410,8 @@ fn pull_ep(walls: bool, surf: bool) -> String {
         v = (fj + (2.0 * q - 1.0) * side[wk * 18u + {im1}u] + corr) / (2.0 * q);
       }}
       let mom = fj + v + {w2};
-      fsum += vec3<f32>({mcx}, {mcy}, {mcz}) * mom - uwl * (fj - v);
+      fsum += vec3<f32>({mcx}, {mcy}, {mcz}) * mom - uwl * ((fj - v) * f32((DIAG_C & 4u) == 0u));
+      msum += fj - v;
       g[{i}] = v;
     }}
   }}
@@ -5330,9 +5334,15 @@ pub fn mellor_utau(ut: f64, y: f64, nu: f64, pg: f64) -> f64 {
     0.5 * (lo + hi)
 }
 
+#[derive(Default)]
 pub struct WallForces {
     pub pos: Vec<[f64; 3]>,
     pub force: Vec<[f64; 3]>,
+    /// Masse absorbée par la paroi par pas de la veine (unités de la veine) :
+    /// nulle en somme si les liens conservaient la masse (Bouzidi seulement).
+    pub mass: Vec<f64>,
+    /// Maille adhérente, sans loi de paroi (arête vive).
+    pub adherent: Vec<bool>,
 }
 
 fn storage(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
@@ -8304,16 +8314,19 @@ impl Gpu3D {
             None => (&mut *self, [0.0; 3], 1.0),
         };
         let steps = std::mem::take(&mut g.force_steps).max(1) as f64;
-        let mut out = WallForces { pos: Vec::new(), force: Vec::new() };
+        let mut out = WallForces::default();
         if g.n_force() == 0 {
             return out;
         }
         let v = g.read(&g.force, &g.force_read, 16 * g.n_force() as u64);
+        let geo = if g._wall_geo.size() >= 16 * g.n_force() as u64 { g.read(&g._wall_geo, &g.force_read, 16 * g.n_force() as u64) } else { Vec::new() };
         let mut enc = g.device.create_command_encoder(&Default::default());
         enc.clear_buffer(&g.force, 0, None);
         g.queue.submit([enc.finish()]);
         for (k, c) in v.chunks_exact(4).enumerate() {
             let p = g.force_pos(k);
+            out.mass.push(c[3] as f64 / (s * s * steps));
+            out.adherent.push(geo.get(4 * k + 3).is_some_and(|&d| d < 0.0));
             out.pos.push([0, 1, 2].map(|a| org[a] + p[a] / s));
             let f = s * s * steps;
             let r = g.rest_force[k];

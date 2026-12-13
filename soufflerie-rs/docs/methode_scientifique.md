@@ -1044,8 +1044,11 @@ ne change pas le culot.
 - **Frottement en aval du recollement de la marche** : il se relève 2,2 h trop
   tard ; cause non trouvée.
 - **Frottement transmis de la plaque** 13 % au-dessus de celui de la loi.
-- **Corps d'Ahmed** : dispersion de ± 0,03 sur Cx d'une grille à l'autre ; à
-  faible blocage, Cx moyen juste à 25° mais 1,2 fois la mesure à 35° ; lunette
+- **Corps d'Ahmed** : à faible blocage, Cx de surface 0,305 à 25° (mesure
+  0,285) et 0,32 à 35° (≈ 0,26), à 0,05 près selon le traitement des arêtes du
+  culot, dont les mailles adhérentes freinent le fluide sans raison physique ;
+  le rebond de Bouzidi ne conserve pas la masse, ce qui fausse boîte et
+  échange ; lunette
   à 25° qui décolle à tort à L ≥ 272.
 - **Surfels** : plus justes que Bouzidi en laminaire, moins en turbulent
   (traînée de l'aile 2,5 fois plus forte) ; options désactivées.

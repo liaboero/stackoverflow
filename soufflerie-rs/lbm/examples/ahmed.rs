@@ -47,8 +47,8 @@ impl Args {
 
 /// Flux sortant ∮ (ρ u u·n + p n) dA sur la boîte [lo, hi] (nœuds), nœuds
 /// solides exclus (la face coupe les pieds) ; force sur la maquette = −flux.
-fn box_flux(mac: &[[f32; 4]], solid: &dyn Fn(usize, usize, usize) -> bool, d: [usize; 3], lo: [usize; 3], hi: [usize; 3]) -> [f64; 3] {
-    let mut flux = [0.0f64; 3];
+fn box_flux(mac: &[[f32; 4]], solid: &dyn Fn(usize, usize, usize) -> bool, d: [usize; 3], lo: [usize; 3], hi: [usize; 3]) -> [f64; 4] {
+    let mut flux = [0.0f64; 4];
     for (ax, sgn, pos) in [(0, -1.0, lo[0]), (0, 1.0, hi[0]), (1, -1.0, lo[1]), (1, 1.0, hi[1]), (2, -1.0, lo[2]), (2, 1.0, hi[2])] {
         let (a1, a2) = ((ax + 1) % 3, (ax + 2) % 3);
         for i in lo[a1]..=hi[a1] {
@@ -64,6 +64,7 @@ fn box_flux(mac: &[[f32; 4]], solid: &dyn Fn(usize, usize, usize) -> bool, d: [u
                 let c = mac[p[0] + d[0] * (p[1] + d[1] * p[2])];
                 let (u, rho) = ([c[0] as f64, c[1] as f64, c[2] as f64], c[3] as f64);
                 let un = sgn * u[ax];
+                flux[3] += w * rho * un;
                 for k in 0..3 {
                     flux[k] += w * (rho * u[k] * un + if k == ax { sgn * (rho - 1.0) / 3.0 } else { 0.0 });
                 }
@@ -71,6 +72,39 @@ fn box_flux(mac: &[[f32; 4]], solid: &dyn Fn(usize, usize, usize) -> bool, d: [u
         }
     }
     flux
+}
+
+/// Traction visqueuse et turbulente modélisée ∮ 2 ρ ν_e S·n dA sur la même
+/// boîte (composante x), par face : différences centrées, ν_t = ν̃.
+fn box_visc(mac: &[[f32; 4]], nut: &[f32], nu: f64, solid: &dyn Fn(usize, usize, usize) -> bool, d: [usize; 3], lo: [usize; 3], hi: [usize; 3]) -> [f64; 6] {
+    let mut out = [0.0f64; 6];
+    for (m, (ax, sgn, pos)) in [(0, -1.0, lo[0]), (0, 1.0, hi[0]), (1, -1.0, lo[1]), (1, 1.0, hi[1]), (2, -1.0, lo[2]), (2, 1.0, hi[2])].into_iter().enumerate() {
+        let (a1, a2) = ((ax + 1) % 3, (ax + 2) % 3);
+        for i in lo[a1]..=hi[a1] {
+            for j in lo[a2]..=hi[a2] {
+                let mut p = [0usize; 3];
+                p[ax] = pos;
+                p[a1] = i;
+                p[a2] = j;
+                let der = |a: usize, k: usize| -> Option<f64> {
+                    let (mut q0, mut q1) = (p, p);
+                    q0[a] = p[a].checked_sub(1)?;
+                    q1[a] += 1;
+                    if solid(q0[0], q0[1], q0[2]) || solid(q1[0], q1[1], q1[2]) {
+                        return None;
+                    }
+                    let c = |q: [usize; 3]| mac[q[0] + d[0] * (q[1] + d[1] * q[2])][k] as f64;
+                    Some(0.5 * (c(q1) - c(q0)))
+                };
+                if solid(p[0], p[1], p[2]) {
+                    continue;
+                }
+                let (Some(g1), Some(g2)) = (der(ax, 0), der(0, ax)) else { continue };
+                out[m] += sgn * (nu + nut[p[0] + d[0] * (p[1] + d[1] * p[2])] as f64) * (g1 + g2);
+            }
+        }
+    }
+    out
 }
 
 /// Parts de la traînée (unités du réseau), sommées sur un relevé de surface.
@@ -104,6 +138,9 @@ fn main() {
     // Variantes de diagnostic de la loi de paroi (`Gpu3D::set_essai`).
     let essai: u32 = a.get("essai", 0);
     let u = 0.1f32;
+    // Bilan détaillé (--bilan 1) : masse absorbée par la paroi, contrainte
+    // visqueuse des faces, échange et surface par tranche de x.
+    let bilan = a.get("bilan", 0u32) == 1;
     std::fs::create_dir_all(&sortie).unwrap();
 
     // Maquette : mm par maille, facettes d'au plus deux mailles (la surface
@@ -174,7 +211,7 @@ fn main() {
     if body.plancher_fixe {
         println!("  plancher fixe sous loi de paroi (l'échange de quantité de mouvement le compte)");
     }
-    let mut sim = Gpu3D::with_plan(&body, nu, u, true, lbm::gpu3d::Turbulence::rans_from_env(), &plan).unwrap_or_else(|e| panic!("GPU : {e}"));
+    let mut sim = Gpu3D::with_plan(&body, nu, u, a.get("fp16", 1u32) == 1, lbm::gpu3d::Turbulence::rans_from_env(), &plan).unwrap_or_else(|e| panic!("GPU : {e}"));
     if essai != 0 {
         sim.set_essai(essai, 0.0);
     }
@@ -246,6 +283,13 @@ fn main() {
             q(bb.x0 + ahmed::LONGUEUR / h, 0, 1.0)
         );
     }
+    // Tranches : nez, partie droite jusqu'à 2 mailles de l'arête de toit, 4
+    // mailles autour d'elle, lunette et flancs, 2 dernières mailles, culot.
+    let hfin = 2.0 / gs[gs.len() - 1].2;
+    let (x_nez, x_toit, x_culot) = (bb.x0 + ahmed::RAYON / h, bb.x0 + xs / h, bb.x0 + ahmed::LONGUEUR / h);
+    let tranche = move |x: f64| -> usize {
+        [x_nez, x_toit - hfin, x_toit + hfin, x_culot - hfin, x_culot - 1e-3].iter().position(|&v| x < v).unwrap_or(5)
+    };
     // Aire de chaque triangle placé, retrouvé par son centre.
     // (arrondi : les centres relevés sur une grille fine en reviennent).
     let key = |c: [f64; 3]| c.map(|v| (v * 1e5).round() as i64);
@@ -290,8 +334,13 @@ fn main() {
     let mut somme: Vec<Vec<[f32; 4]>> = Vec::new();
     let mut nsnap = 0usize;
     let mut histo: Vec<f64> = Vec::new();
-    let mut boite_acc = vec![[0.0f64; 3]; marges.len()];
+    let mut boite_acc = vec![[0.0f64; 4]; marges.len()];
+    let mut visc_acc = [0.0f64; 6];
+    // Boîtes témoins, sans maquette : celle de ±0,1 L décalée en x.
+    let mut temoins = [[0.0f64; 4]; 2];
     let mut parts = Parts::default();
+    // Tranches de x (mailles depuis le nez) : surface, pression et frottement.
+    let mut tranches = [[0.0f64; 2]; 7];
     let mut nsurf = 0usize;
     let mut manque = 0.0;
     let mut pref_acc = 0.0;
@@ -340,8 +389,25 @@ fn main() {
                     if let Some((kb, lo, hi)) = b {
                         if *kb == kg {
                             let f = box_flux(mg, &solid, *dg, *lo, *hi);
-                            for k in 0..3 {
+                            for k in 0..4 {
                                 boite_acc[i][k] -= f[k] / (sg * sg);
+                            }
+                            if i == 0 && bilan {
+                                let dx = (1.3 * lf * sg).round() as usize;
+                                for (t, (l0, h0)) in [(lo[0].checked_sub(dx), hi[0].checked_sub(dx)), (Some(lo[0] + dx), Some(hi[0] + dx))].into_iter().enumerate() {
+                                    let (Some(l0), Some(h0)) = (l0, h0) else { continue };
+                                    if h0 < dg[0] * 17 / 20 {
+                                        let f = box_flux(mg, &solid, *dg, [l0, lo[1], lo[2]], [h0, hi[1], hi[2]]);
+                                        for k in 0..4 {
+                                            temoins[t][k] -= f[k] / (sg * sg);
+                                        }
+                                    }
+                                }
+                                let g = sim.grid(kg);
+                                let v = box_visc(mg, &g.nu_tilde(), nu * sg, &solid, *dg, *lo, *hi);
+                                for k in 0..6 {
+                                    visc_acc[k] += v[k] / (sg * sg);
+                                }
                             }
                             if i == 0 {
                                 // Histoire de la boîte ±0,1 L (pieds compris).
@@ -393,6 +459,9 @@ fn main() {
                         continue;
                     }
                     parts.frott += fr;
+                    let t = &mut tranches[tranche(c[0])];
+                    t[0] += fp;
+                    t[1] += fr;
                     if p[0] < ahmed::RAYON {
                         parts.k += fp;
                         cpmax = cpmax.max((pw - pref) / (0.5 * (u as f64).powi(2)));
@@ -408,7 +477,8 @@ fn main() {
             }
         }
     }
-    let fex = sim.take_forces();
+    let wf = sim.take_wall_forces();
+    let fex_x: f64 = wf.force.iter().map(|f| f[0]).sum();
     let duree = t0.elapsed().as_secs_f64();
     let ns = nsurf.max(1) as f64;
     let c = |v: f64| v / ns / q;
@@ -427,7 +497,31 @@ fn main() {
         parts.cp_arret / ns
     );
     println!("Pieds (surface) : Cx {cp_pieds:.4}, dont {cp_haut:.4?} au-dessus de la face basse des boîtes (z = {z_cut_mm:.0?} mm)");
-    println!("Échange de quantité de mouvement (caisse et pieds) : Cx = {:.4}", fex.fx / q);
+    println!("Échange de quantité de mouvement (caisse et pieds) : Cx = {:.4}", fex_x / q);
+    if bilan {
+        let ud = u as f64;
+        let m_ech: f64 = wf.mass.iter().sum();
+        println!("Bilan de masse : absorbée par la paroi {:+.5}, entrant par la boîte ±0,1 L {:+.5} (2 ṁ / ρ U A) ; liens seuls {} mailles dont {} adhérentes", 2.0 * m_ech / (ud * body.area), 2.0 * boite_acc[0][3] / nsnap as f64 / (ud * body.area), wf.pos.len(), wf.adherent.iter().filter(|&&a| a).count());
+        let v = visc_acc.map(|v| v / nsnap as f64 / q);
+        println!("Contrainte visqueuse des faces (x− x+ y− y+ z− z+) : {v:+.4?}, somme {:+.4}", v.iter().sum::<f64>());
+        for (t, nom) in temoins.iter().zip(["amont", "aval"]) {
+            println!("Boîte témoin {nom} : Cx {:+.4}, masse {:+.5}", t[0] / nsnap as f64 / q, 2.0 * t[3] / nsnap as f64 / (ud * body.area));
+        }
+        let mut ech = [[0.0f64; 4]; 7];
+        for (k, p) in wf.pos.iter().enumerate() {
+            let t = if p[2] < z_caisse - hfin { 6 } else { tranche(p[0]) };
+            ech[t][0] += wf.force[k][0] / q;
+            ech[t][1] += if wf.adherent[k] { wf.force[k][0] / q } else { 0.0 };
+            ech[t][2] += 2.0 * wf.mass[k] / (ud * body.area);
+            ech[t][3] += if wf.adherent[k] { 2.0 * wf.mass[k] / (ud * body.area) } else { 0.0 };
+        }
+        for (k, nom) in ["nez", "partie droite", "arête de toit ± 2", "lunette et flancs", "2 dernières mailles", "culot", "pieds"].iter().enumerate() {
+            println!(
+                "  {nom} : surface pression {:+.4} frottement {:+.4} · échange {:+.4} (dont adhérentes {:+.4}) · masse {:+.5} (adhérentes {:+.5})",
+                c(tranches[k][0]), c(tranches[k][1]), ech[k][0], ech[k][1], ech[k][2], ech[k][3]
+            );
+        }
+    }
     let mut bx = Vec::new();
     for (i, b) in boites.iter().enumerate() {
         if let Some((kb, lo, hi)) = b {
@@ -669,7 +763,7 @@ fn main() {
         n as f64 / 1e6,
         info.blockage,
         cx_surf - ck - cs - cb,
-        fex.fx / q,
+        fex_x / q,
         fines.replace(',', " "),
         mailles as f64 / 1e6,
         bx.first().map_or(f64::NAN, |b| b.1)
