@@ -215,7 +215,7 @@ code du 12 décembre 2026, ou séries antérieures signalées dans la méthode) 
 | Décrochage du NACA 0012 | Cz max 1,61 à 1,62 à 17° (Ladson 1,61 à 1,63), convergé en maillage ; chute trop douce ensuite | maximum juste, après-décrochage faux |
 | Plaque plane turbulente | frottement de la loi à 3 % de la théorie, frottement transmis 17 % au-dessus ; couche limite 2,3 fois trop épaisse | partiel |
 | Marche de Driver et Seegmiller | recollement à 4 % de la mesure au premier nœud ; celui du frottement 2,2 h trop tard | partiel |
-| Corps d'Ahmed 25° (veine large, L = 136 et 144 près du corps) | Cx 0,304 et 0,306 sur deux grilles, contre 0,285 | 7 % trop fort ; culot trop aspirant, lunette pas assez ; le bilan sur boîte dépend encore de la grille |
+| Corps d'Ahmed 25° (veine large, L = 136 et 144 près du corps) | Cx 0,304 et 0,306 sur deux grilles, contre 0,285 | 7 % trop fort ; culot trop aspirant, lunette pas assez ; valeur sûre à 0,05 près seulement (traitement des arêtes du culot) |
 | Corps d'Ahmed 35° (mêmes conditions) | Cx 0,333 et 0,308 sur deux grilles contre ≈ 0,26 ; lunette décollée comme dans l'essai | bon régime, traînée trop forte |
 
 ![Portance du NACA 0012 jusqu'au décrochage : la soufflerie atteint le maximum de Ladson à 17°, puis baisse moins vite que la mesure](img/decrochage.svg)

@@ -1029,7 +1029,7 @@ fn cmd_run3d(a: &Args) {
     let mut spans: Vec<[f64; 3]> = Vec::new();
     let wf = if !surf.is_empty() {
         let n = surf.len() as f64;
-        let mut w = lbm::gpu3d::WallForces { pos: Vec::new(), force: Vec::new() };
+        let mut w = lbm::gpu3d::WallForces::default();
         for s in &surf {
             for (p, f) in &s.loads {
                 w.pos.push(*p);

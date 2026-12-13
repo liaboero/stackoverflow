@@ -1527,7 +1527,9 @@ grille la plus fine qui tient sur la carte ; détail dans « Corps d'Ahmed ») :
 grilles fines posées sur le sol, L = 136 et 144 près du corps (deux grilles),
 arêtes du culot corrigées : **Cx surface 0,304 et 0,306 à 25°** (mesure
 0,285, +7 %), 0,333 et 0,308 à 35° (≈ 0,26). L'ancienne moyenne sur 14 grilles
-(0,289 ± 0,008) devait une partie de son accord au mélange de placements. Voir
+(0,289 ± 0,008) devait une partie de son accord au mélange de placements. Ces
+valeurs dépendent du traitement des arêtes du culot à 0,05 près (« Les trois
+mesures de la traînée d'Ahmed »). Voir
 « Dispersion du Cx d'Ahmed ».
 
 **Deux causes écartées** (contrôles refaits avec le code actuel) :
@@ -4439,23 +4441,15 @@ AR 4 à saumon plat (`banc3d ar4`), Cz boîte 0,2651 → 0,2643, Cx boîte 0,051
 - *Bilan sur boîte* : il dépend encore du placement, même après correction
   (0,376 / 0,433 à L = 98, 0,464 / 0,419 à L = 100 ; 0,357 / 0,315 à marge 1).
   L'écart est le même sur les boîtes ±0,1, 0,2 et 0,3 L : ce n'est pas
-  l'arrondi des faces de la boîte. L'échange aux parois ne le suit pas.
-  Cause non cherchée.
-- *Les trois mesures de la traînée ne s'accordent pas.* Réglages par défaut du
-  banc (L = 64, marge 0,5, 12 t*), avant → après correction :
-
-  | Cas | Surface, sans pieds | Échange aux parois, avec pieds | Boîte ±0,1 L, avec pieds |
-  | --- | --- | --- | --- |
-  | 25° | 0,358 → 0,350 | 0,398 → 0,445 | 0,421 → 0,484 |
-  | 35° | 0,369 → 0,356 | 0,404 → 0,442 | 0,414 → 0,466 |
-
-  Les pieds valent 0,022 : ils n'expliquent pas l'écart. Il faut savoir
-  laquelle croire avant de juger Cx à mieux que 0,05 sur ces grilles. Profils
-  0,127 → 0,123 (25°) et 0,086 → 0,087 (35°).
+  l'arrondi des faces de la boîte. Cause : la masse que le rebond de Bouzidi
+  crée ou absorbe à la paroi (voir « Les trois mesures de la traînée »).
+- **Frottement d'arête sans sens physique** ajouté par la correction : + 0,07
+  sur l'échange à L = 64, que la surface ne voit pas (même section).
 - Au cas léger, le Cx monte (0,306 → 0,387, blocage 3,4 %) et s'éloigne de la
   mesure. La correction est jugée sur l'indépendance à la grille, pas sur la
   proximité de la mesure.
-- La lunette qui décolle à tort à L ≥ 272 n'a pas été revue.
+- La lunette qui décolle à tort à L ≥ 272 n'a pas été recalculée (cause
+  probable : « Loi d'arête reprise en amont »).
 
 **Essais écartés** (`validation/essais/`) :
 
@@ -4467,10 +4461,156 @@ AR 4 à saumon plat (`banc3d ar4`), Cz boîte 0,2651 → 0,2643, Cx boîte 0,051
   nœud. Sans effet sur la dispersion (0,290 / 0,233 / 0,267), profils 0,08 →
   0,15.
 
-Données : `validation/ahmed/dispersion_q.csv` ; `validation/ahmed/q_ahmed.py`
+Données : `validation/ahmed/dispersion_q.csv`, `aretes_mesures.csv` (sections suivantes) ; `validation/ahmed/q_ahmed.py`
 calcule q pour les anciens calculs. Options de placement de `ahmed` : `--dx`,
 `--dy` (mailles), `--dlarg`, `--dhaut` (mm, caisse élargie ou rehaussée) ; q
 est affiché au départ.
+
+### Les trois mesures de la traînée d'Ahmed (décembre 2026)
+
+Surface (pression relevée et frottement de la loi, sans les pieds), échange
+aux parois et boîte (avec les pieds, 0,022) ne s'accordent pas. Cas par défaut
+du banc, 25°, L = 64, marge 0,5, grille uniforme, avant → après la correction
+des arêtes du culot :
+
+| | Avant | Après |
+| --- | --- | --- |
+| Surface, sans pieds | 0,358 | 0,350 |
+| Échange | 0,398 | 0,445 |
+| Échange sans le terme −u_w (f − f′) de la paroi glissante (`SOUFFLERIE_DIAG=4`) | 0,456 | 0,524 |
+| Boîte ±0,1 L | 0,421 | 0,484 |
+| Boîte, contrainte visqueuse et turbulente des faces | + 0,005 | + 0,006 |
+| Masse reçue par la paroi, 2 ṁ / (ρ U A) | − 0,019 | + 0,005 |
+
+À 35° : surface 0,369 → 0,356, échange 0,404 → 0,442, boîte 0,414 → 0,466.
+
+**Écarté.** La demi-précision (simple : surface 0,349, boîte 0,483, échange
+sans le terme de glissement 0,523) ; la contrainte sur les faces de la boîte
+(0,005 ici, 0,015 à marge 1). La même boîte sans maquette, décalée en amont ou
+en aval, rend − 0,005 à − 0,015 : c'est l'erreur propre du bilan.
+
+**1. Fuite de masse du rebond de Bouzidi.** Il ne conserve pas la masse : au
+nez, la paroi en absorbe 0,055 (en 2 ṁ / ρ U A), elle en rend ailleurs. Le
+total change avec la place de la paroi dans la maille (nez : + 0,073 / + 0,032 /
++ 0,003 pour q des flancs 0,99 / 0,52 / 0,25) et emporte sa quantité de
+mouvement. Sur 14 calculs du cas léger, boîte − échange = 0,026 + 1,5 × masse
+entrant dans la boîte, corrélation 0,96. C'est la cause du bilan sur boîte qui
+dépend du placement. L'échange sans le terme de glissement compte la quantité
+de mouvement que le fluide perd vraiment : il rejoint la boîte à 0,025 près
+(contrainte des faces comprise, moitié basse des pieds, hors de la boîte, ôtée) ;
+avec ce terme, il reste 0,04 à 0,055 au-dessous.
+
+**2. Frottement des mailles adhérentes.** Échange des deux dernières mailles
+avant le culot, 25° :
+
+| | Échange | Surface |
+| --- | --- | --- |
+| L = 64, avant correction | + 0,004 | + 0,001 |
+| L = 64, après correction | **+ 0,093** | + 0,001 |
+| L = 136 / 144 (marge 1), après correction | **+ 0,041 / + 0,033** | + 0,003 |
+
+Rendues adhérentes, les deux mailles avant les bords à 90° du culot freinent
+le fluide comme un Cf de 0,2 à 0,3, cent fois le frottement turbulent. **Ce
+frottement n'a pas de sens physique.** Il ne s'ajoute pas au Cx publié, qui vient
+de la surface, mais il agit sur l'écoulement et donc sur la pression du culot.
+L'indépendance au placement apportée par la correction est réelle ; elle est
+obtenue avec un frein d'arête artificiel, qui décroît avec la maille.
+
+**Variante sans ce frein** (`validation/essais/arete_glissement_90.patch`,
+`SOUFFLERIE_ARETE_MAX=89 SOUFFLERIE_ARETE_GLISSE=1`) : là où le pied de la
+normale tombe sur une arête vive à 90°, la paroi glisse le long de l'arête
+seule. Réduite aux arêtes de moins de 91°, elle ne touche plus le bord de fuite
+(aile infinie à 4° : Cz 0,4513, Cx 0,01777, inchangés).
+
+| 25° | Correction actuelle | Variante | Mesure |
+| --- | --- | --- | --- |
+| Marge 1, Cx surface, L = 136 / 144 | 0,304 / 0,306 | 0,257 / 0,248 | 0,285 |
+| C_S | 0,125 / 0,128 | 0,098 / 0,118 | 0,140 |
+| C_B | 0,119 / 0,116 | 0,099 / 0,069 | 0,070–0,089 |
+| Boîte ±0,1 L | 0,368 / 0,327 | 0,316 / 0,260 | |
+| Échange des deux dernières mailles | 0,041 / 0,033 | − 0,002 / − 0,004 | |
+| Profils | 0,081 / 0,055 | 0,144 / 0,078 | |
+| Cas léger, Cx surface, q des flancs 0,99 / 0,52 / 0,25 | 0,386 / 0,379 / 0,383 | 0,294 / 0,263 / 0,300 | |
+| L = 64, marge 0,5 : Cx surface, profils | 0,350, 0,123 | 0,282, 0,209 | |
+
+Le frein d'arête pèse donc 0,05 à 0,07 sur le Cx de surface. La variante
+supprime le frein mais rend une dépendance au placement et dégrade les
+profils : elle n'est pas retenue par défaut.
+
+**Conclusion.** Mesure à publier : la surface. L'échange et la boîte portent
+la fuite de masse et le frein d'arête. Mais **le Cx de 0,304 / 0,306 à 25° et
+de 0,333 / 0,308 à 35° dépend du traitement des arêtes du culot, à 0,05
+près** : l'accord des deux grilles ne prouve pas la valeur. Reste à trouver un
+traitement de l'arête à la fois sans frein et indépendant du placement, et une
+paroi qui conserve la masse.
+
+`ahmed --bilan 1` imprime la masse reçue, la contrainte des faces, les boîtes
+témoins et l'échange par tranche ; `--fp16 0` calcule en simple précision.
+
+### Loi d'arête reprise en amont (option, décembre 2026)
+
+`SOUFFLERIE_ARETE_SOURCE=1` : à moins de h d'une arête franchie, la paroi garde
+la loi, mais prend u_τ, la viscosité de paroi et le glissement moyen de la
+première maille de la même face, en amont, à plus de h de l'arête (table
+calculée à la mise en place, aucune constante nouvelle). La fluctuation reste
+celle du nœud. Sans amont sur la face (juste après l'arête, coin) : paroi
+adhérente, comme par défaut. Face du culot : relevé local.
+`SOUFFLERIE_ARETE_SOURCE=toit` : seulement avant l'arête du toit, bords du
+culot adhérents comme par défaut. **Désactivée par défaut.**
+
+| | Défaut (adhérent) | `1` (toutes les arêtes) | `toit` |
+| --- | --- | --- | --- |
+| **25°, marge 1**, L = 136 / 144 : Cx surface | 0,304 / 0,306 | 0,257 / 0,246 | 0,297 / 0,304 |
+| C_S (mesure 0,140) | 0,125 / 0,128 | 0,123 / 0,123 | 0,120 / 0,129 |
+| C_B (mesure 0,070–0,089) | 0,119 / 0,116 | 0,074 / 0,065 | 0,116 / 0,116 |
+| Profils, tous | 0,081 / 0,055 | 0,058 / 0,095 | 0,053 / 0,068 |
+| Profils au-dessus de la lunette | 0,093 / 0,047 | 0,050 / 0,082 | 0,047 / 0,064 |
+| Échange | 0,345 / 0,360 | 0,296 / 0,294 | 0,346 / 0,358 |
+| Boîte ±0,1 L | 0,368 / 0,327 | 0,315 / 0,258 | 0,363 / 0,324 |
+| Échange des deux dernières mailles | + 0,041 / + 0,033 | − 0,007 / − 0,010 | |
+| **35°, marge 1**, L = 136 / 144 : Cx surface | 0,333 / 0,308 | 0,309 / 0,238 | 0,322 / 0,310 |
+| C_S | 0,155 / 0,146 | **0,234** / 0,110 | **0,192** / 0,162 |
+| C_B | 0,118 / 0,100 | **0,013** / 0,069 | **0,067** / 0,088 |
+| Profils, tous | 0,075 / 0,077 | **0,259** / 0,072 | **0,257** / 0,148 |
+| Profils au-dessus de la lunette | 0,099 / 0,075 | **0,369** / 0,108 | **0,356** / 0,168 |
+| Échange | 0,366 / 0,355 | 0,341 / 0,283 | 0,363 / 0,351 |
+| Boîte ±0,1 L | 0,378 / 0,323 | 0,374 / 0,254 | 0,392 / 0,326 |
+| **L = 64, marge 0,5**, 25° : Cx surface, profils, lunette | 0,350, 0,123, 0,175 | 0,285, 0,072, 0,084 | 0,339, 0,069, 0,080 |
+| 35° : Cx surface, profils, lunette | 0,356, 0,087, 0,101 | 0,290, 0,075, 0,102 | 0,358, 0,118, 0,130 |
+| **Cas léger 25°**, q des flancs 0,99 / 0,52 / 0,25 : Cx surface | 0,386 / 0,379 / 0,383 | 0,303 / 0,266 / 0,275 | 0,374 / 0,367 / 0,371 |
+| Profils | 0,051 | 0,042 | 0,044 |
+| 5 L × 2 placements : Cx surface | 0,387 ± 0,012 | 0,299 ± 0,027 | |
+| Écart entre placements (efficace / max) | 0,007 / 0,010 | 0,022 / 0,038 | |
+| Profils | 0,053 | 0,051 | |
+| Aile infinie 4°, Cz / Cx boîte | 0,4513 / 0,01777 | identique | identique |
+| Plaque | | aucune maille concernée | aucune maille concernée |
+| Marche n = 16, x_r (premier nœud) | 6,52 h | 6,60 h | 6,52 h |
+
+Le calcul à marge 1 dure autant (136 à 188 s contre 140 à 186 s). Données :
+`validation/ahmed/aretes_mesures.csv`.
+
+**Ce que l'option apporte.** Plus de frein d'arête : l'échange des deux dernières
+mailles devient légèrement moteur (− 0,005 à − 0,010) au lieu de + 0,03 à
++ 0,09. Lunette à 25° bien mieux suivie sur les grilles grossières.
+
+**Ce qui l'empêche d'être le défaut.** À 35° et L = 136, **la lunette se
+recolle à tort**, avec l'une et l'autre version : le bon régime à 35° dépend
+donc du frein des mailles adhérentes avant l'arête du toit. À L = 64 et
+144, elle reste décollée. Le culot redevient sensible au placement (0,038 au
+plus, L = 94) ; la seule grandeur vue varier avec lui est la masse créée par la
+paroi sur les deux dernières mailles (− 0,043 / − 0,038 / − 0,025 aux trois
+placements du cas léger) : indice, pas preuve.
+
+**Lunette à 25° : cause du mauvais suivi à L = 64.** C'est le frein de l'arête
+du toit. Sans aucune maille adhérente à cette arête
+(`SOUFFLERIE_ARETE_CONVEXE=30`), les profils passent de 0,123 à 0,054 (lunette
+0,175 → 0,071) ; sans celles d'amont seules, à 0,069. Mais à 35° la même
+suppression (`SOUFFLERIE_ARETE_CONVEXE=40`) recolle la lunette (0,376 au-dessus
+d'elle). **Le décollement à l'arête du toit est donc réglé par la largeur de la
+bande adhérente, h = 2 mailles, et non par la couche limite** : trop de frein à
+25° sur une grille grossière, pas assez sans lui à 35°. La bistabilité
+observée à L ≥ 272 et l'état selon la durée ou l'état initial n'ont pas été
+étudiés.
 
 ### Couche de la loi de paroi (défaut depuis novembre 2026)
 

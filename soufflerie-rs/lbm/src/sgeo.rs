@@ -85,6 +85,7 @@ impl GeoFile {
                 b: self.mesh.verts[b as usize],
                 angle_deg: 180.0,
                 convex: true,
+                nx: 0.0,
             })
             .collect()
     }
