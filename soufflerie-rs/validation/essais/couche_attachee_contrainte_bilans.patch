@@ -1,0 +1,408 @@
+Essais écartés et diagnostics (README, « Couche limite attachée trop épaisse »),
+à appliquer depuis la racine : `git apply soufflerie-rs/validation/essais/couche_attachee_contrainte_bilans.patch`.
+
+- SOUFFLERIE_PAROI_CONTRAINTE=1 : glissement résolu à chaque pas pour que les
+  liens transmettent exactement la contrainte de la loi ; glisse : contrainte
+  nulle (témoin non visqueux).
+- SOUFFLERIE_GALILEE=0, SOUFFLERIE_MASSE=corr : termes de l'effort mesuré.
+- AILE_MASSE=1 (aile_infinie) : masse créée par les liens de paroi.
+- PLAQUE_CHAMP=fichier (plaque3d) : champ moyen et efforts, pour les bilans.
+- exemple arrondi16 : arrondi de pack2x16float sur la carte.
+
+diff --git a/soufflerie-rs/lbm/examples/aile_infinie.rs b/soufflerie-rs/lbm/examples/aile_infinie.rs
+index 55422fe..dc3c256 100644
+--- a/soufflerie-rs/lbm/examples/aile_infinie.rs
++++ b/soufflerie-rs/lbm/examples/aile_infinie.rs
+@@ -467,6 +467,17 @@ fn main() {
+                     println!("  surfels : Cp max {cmax:.4} · bord de fuite {:.4} / {:.4} (extrados / intrados)", te[0][0] / te[0][1].max(1e-30), te[1][0] / te[1][1].max(1e-30));
+                 }
+             }
++            if std::env::var("AILE_MASSE").is_ok() {
++                // Masse créée par les liens de la tranche, ÷ U c : totale et
++                // par vingtième de corde.
++                let mut b = [0.0f64; 20];
++                for (p, m) in w.pos.iter().zip(&w.masse) {
++                    if p[1] >= yc0 && p[1] < yc1 {
++                        b[(((p[0] - pts[n][0]) / (pts[0][0] - pts[n][0]) * 20.0).clamp(0.0, 19.0)) as usize] += m / (yc1 - yc0) / (u as f64 * lf);
++                    }
++                }
++                println!("  masse créée à la paroi ÷ U c : {:.5} ; par 1/20 de corde (×1e5) {}", b.iter().sum::<f64>(), b.iter().map(|v| format!("{:.0}", 1e5 * v)).collect::<Vec<_>>().join(" "));
++            }
+             let mut f = [0.0f64; 2];
+             for (p, v) in w.pos.iter().zip(&w.force) {
+                 if p[1] >= yc0 && p[1] < yc1 {
+diff --git a/soufflerie-rs/lbm/examples/arrondi16.rs b/soufflerie-rs/lbm/examples/arrondi16.rs
+new file mode 100644
+index 0000000..f8813bb
+--- /dev/null
++++ b/soufflerie-rs/lbm/examples/arrondi16.rs
+@@ -0,0 +1,33 @@
++//! Diagnostic : arrondi de `pack2x16float` sur la carte (au plus près, ou
++//! troncature vers zéro : non fixé par SPIR-V). Biais moyen et part des
++//! valeurs arrondies au plus près, sur des valeurs de l'ordre des populations.
++use wgpu::util::DeviceExt;
++
++fn main() {
++    let inst = wgpu::Instance::default();
++    let ad = pollster::block_on(inst.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() })).unwrap();
++    println!("{:?}", ad.get_info().name);
++    let (dev, queue) = pollster::block_on(ad.request_device(&Default::default())).unwrap();
++    let n = 1usize << 16;
++    let x: Vec<f32> = (0..n).map(|i| { let s = if i % 2 == 0 { 1.0 } else { -1.0 }; s * (1e-3 + 0.05 * ((i as f64 * 0.618_033_988_749).fract() as f32)) }).collect();
++    let b = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&x), usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC });
++    let r = dev.create_buffer(&wgpu::BufferDescriptor { label: None, size: 4 * n as u64, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
++    let m = dev.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl("@group(0) @binding(0) var<storage, read_write> b: array<u32>; @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3<u32>) { b[g.x] = pack2x16float(vec2<f32>(bitcast<f32>(b[g.x]), 0.0)); }".into()) });
++    let p = dev.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &m, entry_point: Some("main"), compilation_options: Default::default(), cache: None });
++    let bg = dev.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &p.get_bind_group_layout(0), entries: &[wgpu::BindGroupEntry { binding: 0, resource: b.as_entire_binding() }] });
++    let mut e = dev.create_command_encoder(&Default::default());
++    { let mut c = e.begin_compute_pass(&Default::default()); c.set_pipeline(&p); c.set_bind_group(0, &bg, &[]); c.dispatch_workgroups(n as u32 / 64, 1, 1); }
++    e.copy_buffer_to_buffer(&b, 0, &r, 0, 4 * n as u64);
++    queue.submit([e.finish()]);
++    r.slice(..).map_async(wgpu::MapMode::Read, |_| {});
++    dev.poll(wgpu::PollType::wait_indefinitely()).unwrap();
++    // Décodage sur le processeur (normaux seulement).
++    let w: Vec<u32> = bytemuck::cast_slice(&r.slice(..).get_mapped_range().unwrap().to_vec()).to_vec();
++    let y: Vec<f32> = w.iter().map(|h| { let (s, e, m) = ((h >> 15) & 1, (h >> 10) & 31, h & 1023); (if s == 1 { -1.0 } else { 1.0 }) * (1.0 + m as f32 / 1024.0) * 2f32.powi(e as i32 - 15) }).collect();
++    let (mut biais, mut vers0, mut max) = (0.0f64, 0usize, 0.0f64);
++    for (a, c) in x.iter().zip(&y) {
++        let d = (c.abs() - a.abs()) as f64 / a.abs() as f64;
++        biais += d; max = max.max(d.abs()); if c.abs() <= a.abs() { vers0 += 1; }
++    }
++    println!("biais relatif moyen de |x| : {:+.2e} · erreur max {:.2e} (demi-ulp 4,9e-4, ulp 9,8e-4) · arrondies vers zéro {:.1} %", biais / n as f64, max, 100.0 * vers0 as f64 / n as f64);
++}
+diff --git a/soufflerie-rs/lbm/examples/plaque3d.rs b/soufflerie-rs/lbm/examples/plaque3d.rs
+index 1e2e820..86a4b50 100644
+--- a/soufflerie-rs/lbm/examples/plaque3d.rs
++++ b/soufflerie-rs/lbm/examples/plaque3d.rs
+@@ -151,6 +151,45 @@ fn main() {
+         sim.run((0.5 * spt) as usize, &ramp);
+         let wf = sim.take_wall_forces();
+         sim.carte_cl((0.25 * spt) as usize, &ramp);
++        if let Ok(path) = std::env::var("PLAQUE_CHAMP") {
++            // Champ moyen (envergure centrale de la grille la plus fine, 20
++            // relevés sur 2 L/U) : u, w, ln ρ, et effort Fx, Fz des mailles
++            // pariétales sommé en envergure, pour les bilans le long de x.
++            let mut som: Vec<[f64; 4]> = Vec::new();
++            let mut dims = ([0usize; 3], [0.0f64; 3], 1.0f64);
++            let _ = sim.take_wall_forces();
++            for _ in 0..20 {
++                sim.run((0.1 * spt) as usize, &ramp);
++                let (mac, d, org, s) = sim.finest_macros();
++                dims = (d, org, s);
++                som.resize(d[0] * d[2], [0.0; 4]);
++                let (j0, j1) = (d[1] / 4, (3 * d[1] / 4).max(d[1] / 4 + 1));
++                for k in 0..d[2] {
++                    for i in 0..d[0] {
++                        for j in j0..j1 {
++                            let m = mac[i + d[0] * (j + d[1] * k)];
++                            let o = &mut som[i + d[0] * k];
++                            let w = 1.0 / (20 * (j1 - j0)) as f64;
++                            o[0] += w * m[0] as f64;
++                            o[1] += w * m[2] as f64;
++                            o[2] += w * (m[3].max(1e-6) as f64).ln();
++                            o[3] += w * (m[0] as f64).powi(2);
++                        }
++                    }
++                }
++            }
++            let wf = sim.take_wall_forces();
++            let (d, org, s) = dims;
++            let mut out = format!("# {} {} {} {} {} {} {} {} {} {} {}\n", d[0], d[2], org[0], org[2], s, x_le, zc, z_top, lf, nu, u);
++            for o in &som {
++                let _ = writeln!(out, "{:.6e} {:.6e} {:.6e} {:.6e}", o[0], o[1], o[2], o[3]);
++            }
++            let _ = writeln!(out, "F");
++            for ((p, f), m) in wf.pos.iter().zip(&wf.force).zip(&wf.masse) {
++                let _ = writeln!(out, "{:.3} {:.3} {:.5e} {:.5e} {:.5e}", p[0], p[2], f[0] / ny as f64, f[2] / ny as f64, m / ny as f64);
++            }
++            std::fs::write(&path, out).unwrap();
++        }
+         let fx_top: f64 = wf
+             .pos
+             .iter()
+diff --git a/soufflerie-rs/lbm/src/gpu3d.rs b/soufflerie-rs/lbm/src/gpu3d.rs
+index cc474b0..548986d 100644
+--- a/soufflerie-rs/lbm/src/gpu3d.rs
++++ b/soufflerie-rs/lbm/src/gpu3d.rs
+@@ -967,8 +967,11 @@ fn wall3_wgsl() -> String {
+     // SOUFFLERIE_DELTA_PAS (diagnostic) : pas entre deux recherches de δ.
+     let pas: u32 = std::env::var("SOUFFLERIE_DELTA_PAS").ok().and_then(|v| v.parse().ok()).unwrap_or(16).max(1);
+     let w = WALL3_WGSL.replace("const DELTA_PAS = 16.0;", &format!("const DELTA_PAS = {pas}.0;"));
++    // `glisse` : contrainte nulle (témoin non visqueux).
++    let w = if std::env::var("SOUFFLERIE_PAROI_CONTRAINTE").is_ok_and(|v| v == "glisse") { w.replace("const CONTR_F = 1.0;", "const CONTR_F = 0.0;") } else { w };
+     let w = if paroi_lien() { w.replace("const LIEN = false;", "const LIEN = true;") } else { w };
+     let w = if std::env::var("SOUFFLERIE_PAROI_LIEN").is_ok_and(|v| v == "partout") { w.replace("const LIEN_PARTOUT = false;", "const LIEN_PARTOUT = true;") } else { w };
++    let w = if paroi_contrainte() { w.replace("const CONTRAINTE = false;", "const CONTRAINTE = true;") } else { w };
+     match std::env::var("SOUFFLERIE_PLANCHER").as_deref() {
+         Ok("beta") => w.replace("const PLANCHER_BETA = false;", "const PLANCHER_BETA = true;"),
+         Ok("partout") => w,
+@@ -999,8 +1002,10 @@ const WALL3_WGSL: &str = "
+ @group(0) @binding(7) var<storage, read> blk: array<u32>;
+ // Rang de chaque maille pariétale (dans l'ordre de leur numéro).
+ @group(0) @binding(8) var<storage, read> wcell: array<u32>;
++const CONTRAINTE = false;
+ const LIEN = false;
+ const LIEN_PARTOUT = false;
++const CONTR_F = 1.0;
+ const PLANCHER_BETA = false;
+ const PLANCHER_DELTA = false;
+ // Hauteur de la couche interne (fraction de δ).
+@@ -1362,7 +1367,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups)
+     // La relaxation ne sert qu'à la moyenne (dérive sans rappel d'un nœud
+     // près de la paroi). Diagnostic 2147483648 : glissement relaxé seul
+     // (ancien défaut).
+-    let fl = (P.essai & 2147483648u) == 0u;
++    let fl = (P.essai & 2147483648u) == 0u && !CONTRAINTE;
+     let ob = arrayLength(&utau) / UTN_C * 9u + 3u * wk;
+     let os = arrayLength(&utau) / UTN_C * 12u + 3u * wk;
+     if (fl) { prev = vec3<f32>(utau[os], utau[os + 1u], utau[os + 2u]); }
+@@ -1398,6 +1403,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups)
+       let gl = ut2 * ut2 / (P.nu + nuw);
+       gq = tt * clamp(dot(tv0 - uw, tt) / y0, 0.0, gl);
+     }
++    if (CONTRAINTE) {
++      // Contrainte visée u_τ² le long de la vitesse du nœud (cases du
++      // glissement moyen) et normale (cases de la pente) pour la collision.
++      gq = gw.xyz;
++      let ts = select(vec3<f32>(0.0), tv0 / max(ut0, 1e-12) * (CONTR_F * ut2 * ut2 + 1e-12), ut0 >= 1e-12 && nuw >= 0.0);
++      utau[os] = ts.x; utau[os + 1u] = ts.y; utau[os + 2u] = ts.z;
++    }
+     let o9 = arrayLength(&utau) / UTN_C * 6u + 3u * wk;
+     utau[o9] = gq.x;
+     utau[o9 + 1u] = gq.y;
+@@ -1534,6 +1546,7 @@ fn wgsl_step(fp16: bool, p16: bool, walls: bool, surf: bool, ep: bool) -> String
+         // Transpiration : vitesse normale de la face (déplacement de la
+         // couche limite) ; la paroi mobile de Bouzidi injecte ce débit.
+         uwl = uw - dot(uw, nf) * nf + vn * nf;
++        if (contr) {{ uwl = vn * nf; }}
+         // Vitesse de paroi au point où le lien la coupe (`paroi_lien`).
+         if (LIEN_C != 0u && nuw >= 0.0) {{
+           let dw = -q * vec3<f32>({ccx}, {ccy}, {ccz});
+@@ -1557,8 +1570,22 @@ fn wgsl_step(fp16: bool, p16: bool, walls: bool, surf: bool, ep: bool) -> String
+       }} else {{
+         v = (fj + (2.0 * q - 1.0) * pop({i}u, idx) + corr) / (2.0 * q);
+       }}
++      if (contr) {{
++        let ci = vec3<f32>({ccx}, {ccy}, {ccz});
++        let cu = dot(ci, um);
++        let kk = select(1.0 / (2.0 * q), 1.0, q < 0.5);
++        // Part impaire ou hors équilibre : la part paire de l'équilibre
++        // (pression, ρuu) est la même à l'aller et au retour.
++        let pa = v + fj - 2.0 * ({w1} * (rw * (1.0 + 4.5 * cu * cu - 1.5 * dot(um, um)) - 1.0));
++        ctT += ci * pa;
++        let ce = vec2<f32>(dot(ci, cte), dot(ci, ctb));
++        ctM += {w6} * rw * kk * vec3<f32>(ce.x * ce.x, ce.x * ce.y, ce.y * ce.y);
++        ctA += {w6} * abs(dot(ci, ctn));
++        ctk[{i}] = kk;
++      }}
+       let mom = fj + v + {w2};
+-      fsum += vec3<f32>({mcx}, {mcy}, {mcz}) * mom - uwl * (fj - v);
++      fsum += vec3<f32>({mcx}, {mcy}, {mcz}) * mom - f32(GALILEE_C) * uwl * (fj - v);
++      fmas += select(v - fj, corr * select(1.0 / (2.0 * q), 1.0, q < 0.5), MASSE_C == 1u);
+ ",
+                 im1 = i - 1,
+                 jm1 = j - 1,
+@@ -1568,6 +1595,7 @@ fn wgsl_step(fp16: bool, p16: bool, walls: bool, surf: bool, ep: bool) -> String
+                 cy = cy,
+                 cz = cz,
+                 w2 = f(2.0 * w3(i)),
++                w1 = f(w3(i)),
+                 w6 = f(6.0 * w3(i)),
+                 ccx = f(cx as f64),
+                 ccy = f(cy as f64),
+@@ -1750,6 +1778,7 @@ fn wgsl_step(fp16: bool, p16: bool, walls: bool, surf: bool, ep: bool) -> String
+     };
+     // Propagation en place (`pull_ep`).
+     let (pull, out) = if ep { (pull_ep(walls, surf), out_ep(p16, walls)) } else { (pull, out) };
++    let pull = if bouzidi { pull + &contrainte_code() } else { pull };
+     let feq_in: String = (1..19)
+         .map(|i| format!("if (i == {i}u) {{ cx = {}; w = {}; }}\n  ", f(C3[i][0] as f64), f(w3(i))))
+         .collect();
+@@ -1910,6 +1939,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups)
+   let r_yp_zp = oyp + ozp;
+   var g: array<f32, 19>;
+   var fsum = vec3<f32>(0.0);
++  // Masse créée par les liens de paroi (diagnostic).
++  var fmas = 0.0;
+   // Loi de paroi (passe `wall3d`, juste avant ce pas, sur le champ du pas
+   // précédent) : glissement de la paroi et viscosité de la couche pariétale.
+   var uw = vec3<f32>(0.0);
+@@ -1940,6 +1971,30 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups)
+     guy = vec3<f32>(utau[ol + 3u], utau[ol + 1u], utau[ol + 5u]);
+     guz = vec3<f32>(utau[ol + 4u], utau[ol + 5u], utau[ol + 2u]);
+   }}
++  // Contrainte imposée (`SOUFFLERIE_PAROI_CONTRAINTE`, voir `contrainte_code`).
++  var contr = false;
++  var um = vec3<f32>(0.0);
++  var cte = vec3<f32>(0.0);
++  var ctb = vec3<f32>(0.0);
++  var ctn = vec3<f32>(0.0);
++  var ctt = 0.0;
++  var ctT = vec3<f32>(0.0);
++  var ctM = vec3<f32>(0.0);
++  var ctA = 0.0;
++  var ctk: array<f32, 19>;
++  if (CONTR_C != 0u && P.sa != 0u && hasWall && nuw >= 0.0) {{
++    let o6 = arrayLength(&utau) / UTN_C * 6u + 3u * wk;
++    let o12 = arrayLength(&utau) / UTN_C * 12u + 3u * wk;
++    let ts = vec3<f32>(utau[o12], utau[o12 + 1u], utau[o12 + 2u]);
++    ctt = length(ts);
++    if (ctt > 1e-14) {{
++      contr = true;
++      um = macroBuf[idx].xyz;
++      ctn = vec3<f32>(utau[o6], utau[o6 + 1u], utau[o6 + 2u]);
++      cte = ts / ctt;
++      ctb = cross(ctn, cte);
++    }}
++  }}
+   // Décambrage visqueux : vitesse de transpiration de la maille pariétale,
+   // rangée après u_τ et le glissement (4 + 1 valeurs par maille).
+   var vn = 0.0;
+@@ -2094,7 +2149,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups)
+         } else {
+             "
+   if (hasWall) {
+-    force[wk] += vec4<f32>(fsum, 0.0);
++    force[wk] += vec4<f32>(fsum, fmas);
+   }"
+         },
+         wforce = if bouzidi {
+@@ -2348,6 +2403,7 @@ fn pull_ep(walls: bool, surf: bool) -> String {
+       if (P.sa != 0u) {{
+         let nf = oct_decode(ca[{im1}]);
+         uwl = uw - dot(uw, nf) * nf + vn * nf;
++        if (contr) {{ uwl = vn * nf; }}
+         // Vitesse de paroi au point où le lien la coupe (`paroi_lien`).
+         if (LIEN_C != 0u && nuw >= 0.0) {{
+           let dw = -q * vec3<f32>({ccx}, {ccy}, {ccz});
+@@ -2369,8 +2425,22 @@ fn pull_ep(walls: bool, surf: bool) -> String {
+       }} else {{
+         v = (fj + (2.0 * q - 1.0) * side[wk * 18u + {im1}u] + corr) / (2.0 * q);
+       }}
++      if (contr) {{
++        let ci = vec3<f32>({ccx}, {ccy}, {ccz});
++        let cu = dot(ci, um);
++        let kk = select(1.0 / (2.0 * q), 1.0, q < 0.5);
++        // Part impaire ou hors équilibre : la part paire de l'équilibre
++        // (pression, ρuu) est la même à l'aller et au retour.
++        let pa = v + fj - 2.0 * ({w1} * (rw * (1.0 + 4.5 * cu * cu - 1.5 * dot(um, um)) - 1.0));
++        ctT += ci * pa;
++        let ce = vec2<f32>(dot(ci, cte), dot(ci, ctb));
++        ctM += {w6} * rw * kk * vec3<f32>(ce.x * ce.x, ce.x * ce.y, ce.y * ce.y);
++        ctA += {w6} * abs(dot(ci, ctn));
++        ctk[{i}] = kk;
++      }}
+       let mom = fj + v + {w2};
+-      fsum += vec3<f32>({mcx}, {mcy}, {mcz}) * mom - uwl * (fj - v);
++      fsum += vec3<f32>({mcx}, {mcy}, {mcz}) * mom - f32(GALILEE_C) * uwl * (fj - v);
++      fmas += select(v - fj, corr * select(1.0 / (2.0 * q), 1.0, q < 0.5), MASSE_C == 1u);
+       g[{i}] = v;
+     }}
+   }}
+@@ -2378,6 +2448,7 @@ fn pull_ep(walls: bool, surf: bool) -> String {
+                 im1 = i - 1,
+                 jm1 = j - 1,
+                 w2 = f(2.0 * w3(i)),
++                w1 = f(w3(i)),
+                 w6 = f(6.0 * w3(i)),
+                 ccx = f(cx as f64),
+                 ccy = f(cy as f64),
+@@ -2416,6 +2487,49 @@ fn pull_ep(walls: bool, surf: bool) -> String {
+     s
+ }
+ 
++/// Paroi à contrainte imposée (`SOUFFLERIE_PAROI_CONTRAINTE=1`) : après les
++/// liens de paroi, glissement tangentiel u_w qui leur fait transmettre
++/// exactement la contrainte de la loi, −ρ u_τ² A le long de la vitesse et 0 en
++/// travers. La quantité de mouvement cédée est Σ c_i (f_i + f_j) ; on n'y
++/// garde que la part impaire ou hors équilibre (frottement), sans la pression
++/// ni ρuu qui fuient dans le plan tangent d'une maille en escalier. Elle est
++/// affine en u_w : système 2 × 2, sans relaxation ni constante. A = 6 Σ w |c·n|.
++fn contrainte_code() -> String {
++    let mut s = String::from(
++        "  if (contr) {
++    let t2 = vec2<f32>(dot(ctT, cte), dot(ctT, ctb)) + vec2<f32>(rw * ctt * ctA, 0.0);
++    let det = ctM.x * ctM.z - ctM.y * ctM.y;
++    // Moins de deux directions tangentielles de liens (coin) : glissement de
++    // la passe de paroi.
++    var ut = uw;
++    if (det > 1e-4) {
++      let a = -(ctM.z * t2.x - ctM.y * t2.y) / det;
++      let b = -(ctM.x * t2.y - ctM.y * t2.x) / det;
++      ut = a * cte + b * ctb;
++    }
++",
++    );
++    for i in 1..19 {
++        let [cx, cy, cz] = C3[i];
++        let _ = write!(
++            s,
++            "    if (ctk[{i}] > 0.0) {{
++      let dv = {w6} * rw * ctk[{i}] * dot(vec3<f32>({x}, {y}, {z}), ut);
++      g[{i}] += dv;
++      fmas += dv;
++      fsum -= vec3<f32>({x}, {y}, {z}) * dv;
++    }}
++",
++            w6 = f(6.0 * w3(i)),
++            x = f(cx as f64),
++            y = f(cy as f64),
++            z = f(cz as f64)
++        );
++    }
++    s += "  }\n";
++    s
++}
++
+ /// `SOUFFLERIE_PAROI_LIEN=1` (essai) : la paroi mobile des liens a la vitesse
+ /// du fluide au point où le lien la coupe, u_s + q (c_j · ∇)u, et non celle du
+ /// nœud ; ∇u non visqueux (irrotationnel) relevé à h, là où la couche limite
+@@ -2430,6 +2544,11 @@ pub(crate) fn utn() -> usize {
+     if paroi_lien() { 23 } else { 17 }
+ }
+ 
++/// `SOUFFLERIE_PAROI_CONTRAINTE=1` : paroi à contrainte imposée (essai).
++pub(crate) fn paroi_contrainte() -> bool {
++    std::env::var("SOUFFLERIE_PAROI_CONTRAINTE").is_ok_and(|v| v == "1" || v == "glisse")
++}
++
+ /// Écriture des sortantes en place (voir `pull_ep`), puis de celles que la
+ /// maille relira au pas suivant.
+ fn out_ep(p16: bool, walls: bool) -> String {
+@@ -3851,6 +3970,9 @@ fn specialize(code: &str, c: [u32; 7]) -> String {
+     let code = code.replace("DIAG_C", &format!("{diag}u"));
+     let code = code.replace("WALLQ1_C", if wall_q1() { "1u" } else { "0u" });
+     let code = code.replace("LIEN_C", if paroi_lien() { "1u" } else { "0u" });
++    let code = code.replace("GALILEE_C", if std::env::var("SOUFFLERIE_GALILEE").is_ok_and(|v| v == "0") { "0u" } else { "1u" });
++    let code = code.replace("MASSE_C", if std::env::var("SOUFFLERIE_MASSE").is_ok_and(|v| v == "corr") { "1u" } else { "0u" });
++    let code = code.replace("CONTR_C", if paroi_contrainte() { "1u" } else { "0u" });
+     let code = code.replace("RHOW_C", if rho_paroi() { "1u" } else { "0u" });
+     let body = code
+         .replace("P.lesA", "P.\u{1}A")
+@@ -5287,6 +5409,9 @@ pub fn mellor_utau(ut: f64, y: f64, nu: f64, pg: f64) -> f64 {
+ pub struct WallForces {
+     pub pos: Vec<[f64; 3]>,
+     pub force: Vec<[f64; 3]>,
++    /// Masse créée par pas par les liens de paroi (veine) ; nulle pour une
++    /// paroi qui conserve la masse.
++    pub masse: Vec<f64>,
+ }
+ 
+ fn storage(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
+@@ -8222,7 +8347,7 @@ impl Gpu3D {
+             None => (&mut *self, [0.0; 3], 1.0),
+         };
+         let steps = std::mem::take(&mut g.force_steps).max(1) as f64;
+-        let mut out = WallForces { pos: Vec::new(), force: Vec::new() };
++        let mut out = WallForces { pos: Vec::new(), force: Vec::new(), masse: Vec::new() };
+         if g.n_force() == 0 {
+             return out;
+         }
+@@ -8236,6 +8361,7 @@ impl Gpu3D {
+             let f = s * s * steps;
+             let r = g.rest_force[k];
+             out.force.push([0, 1, 2].map(|a| (c[a] as f64 - steps * r[a] as f64) / f));
++            out.masse.push(c[3] as f64 / f);
+         }
+         if self.refine.is_some() {
+             self.force_steps = 0;
