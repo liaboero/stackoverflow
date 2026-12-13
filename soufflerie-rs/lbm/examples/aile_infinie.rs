@@ -109,7 +109,7 @@ fn main() {
     body.mesh = Some(Arc::new(mesh));
     // Arête vive du bord de fuite (AILE_ARETE=1), comme `--aretes maillage`.
     if std::env::var("AILE_ARETE").is_ok() {
-        let fe = lbm::geom3d::FeatureEdge { a: [te[0] + xq, -8.0, te[1] + zq], b: [te[0] + xq, ny as f64 + 8.0, te[1] + zq], angle_deg: 180.0, convex: true };
+        let fe = lbm::geom3d::FeatureEdge { a: [te[0] + xq, -8.0, te[1] + zq], b: [te[0] + xq, ny as f64 + 8.0, te[1] + zq], angle_deg: 180.0, convex: true, nx: 0.0 };
         body.features = Some(Arc::new(lbm::geom3d::FeatureSet::new(vec![fe])));
     } else {
         body.features = None;

@@ -98,6 +98,9 @@ pub struct FeatureEdge {
     /// Arête saillante (bord de fuite, saumon plat) ; sinon rentrante
     /// (raccord aile–fuselage) ou bord ouvert.
     pub convex: bool,
+    /// Plus grande composante |n_x| des deux normales : près de 1, une face
+    /// est en travers de l'écoulement (culot).
+    pub nx: f64,
 }
 
 /// Seuil d'arête vive (°) : celui du critère par maille du solveur (faces
@@ -119,17 +122,18 @@ pub fn feature_edges(m: &Indexed, min_deg: f64) -> Vec<FeatureEdge> {
             let (a, b) = (m.verts[i as usize], m.verts[j as usize]);
             let fs = &ef[&(i, j)];
             if fs.len() != 2 {
-                return FeatureEdge { a, b, angle_deg: 180.0, convex: false };
+                return FeatureEdge { a, b, angle_deg: 180.0, convex: false, nx: 0.0 };
             }
             let n0 = m.face_normal(fs[0] as usize);
             let n1 = m.face_normal(fs[1] as usize);
+            let nx = (n0[0].abs() / norm(n0).max(1e-300)).max(n1[0].abs() / norm(n1).max(1e-300));
             let c = dot(n0, n1) / (norm(n0) * norm(n1)).max(1e-300);
             // Saillante si le sommet opposé de la face 1 est derrière le plan
             // de la face 0 (normales extérieures).
             let f1 = m.faces[fs[1] as usize];
             let o = f1.iter().find(|&&v| v != i && v != j).map(|&v| m.verts[v as usize]).unwrap_or(a);
             let convex = sgn * dot(n0, sub(o, a)) < 0.0;
-            FeatureEdge { a, b, angle_deg: c.clamp(-1.0, 1.0).acos().to_degrees(), convex }
+            FeatureEdge { a, b, angle_deg: c.clamp(-1.0, 1.0).acos().to_degrees(), convex, nx }
         })
         .collect()
 }

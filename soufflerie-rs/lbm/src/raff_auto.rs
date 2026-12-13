@@ -203,7 +203,7 @@ pub fn edge_set(body: &Body3D, r_max: f64) -> FeatureSet {
         let sharp = ang.to_degrees() >= FEATURE_DEG;
         let curved = convex && ang > 1e-9 && h / ang < r_max;
         if sharp || curved {
-            out.push(FeatureEdge { a, b, angle_deg: ang.to_degrees(), convex });
+            out.push(FeatureEdge { a, b, angle_deg: ang.to_degrees(), convex, nx: 0.0 });
         }
     }
     FeatureSet::new(out)

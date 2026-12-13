@@ -342,7 +342,7 @@ impl Body3D {
             };
             let fe = es
                 .iter()
-                .map(|[a, b]| crate::geom3d::FeatureEdge { a: to(*a), b: to(*b), angle_deg: 180.0, convex: true })
+                .map(|[a, b]| crate::geom3d::FeatureEdge { a: to(*a), b: to(*b), angle_deg: 180.0, convex: true, nx: 0.0 })
                 .collect();
             Arc::new(crate::geom3d::FeatureSet::new(fe))
         });

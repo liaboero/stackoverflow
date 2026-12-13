@@ -972,7 +972,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
 fn wall3_wgsl() -> String {
     // SOUFFLERIE_DELTA_PAS (diagnostic) : pas entre deux recherches de δ.
     let pas: u32 = std::env::var("SOUFFLERIE_DELTA_PAS").ok().and_then(|v| v.parse().ok()).unwrap_or(16).max(1);
-    let w = WALL3_WGSL.replace("const DELTA_PAS = 16.0;", &format!("const DELTA_PAS = {pas}.0;"));
+    let w = WALL3_WGSL.replace("ASRC_C", if arete_source() == AreteSource::Non { "false" } else { "true" });
+    let w = w.replace("const DELTA_PAS = 16.0;", &format!("const DELTA_PAS = {pas}.0;"));
     let w = if paroi_lien() { w.replace("const LIEN = false;", "const LIEN = true;") } else { w };
     let w = if std::env::var("SOUFFLERIE_PAROI_LIEN").is_ok_and(|v| v == "partout") { w.replace("const LIEN_PARTOUT = false;", "const LIEN_PARTOUT = true;") } else { w };
     match std::env::var("SOUFFLERIE_PLANCHER").as_deref() {
@@ -1224,6 +1225,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
         pg = 0.0;
       }
     }
+    // Maille à moins de h d'une arête franchie : u_τ, viscosité de la couche
+    // pariétale et glissement moyen de la maille source, en amont sur la même
+    // face (état du pas précédent ou de celui-ci : écart d'un pas).
+    var src = -1;
+    if (ASRC_C) {
+      let sv = wallGeo[arrayLength(&wallGeo) / 2u + wk];
+      if (sv.w > 0.0) {
+        src = i32(sv.x);
+        ut2 = utau[4u * u32(src)];
+        pg = 0.0;
+      }
+    }
     utau[4u * wk] = ut2;
     if (LIEN) {
       // Couche limite résolue au-dessus de h (état du plancher au pas
@@ -1251,6 +1264,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
     // la hauteur de raccord, κ h √τ(h), τ(h) = u_τ² + P h (borné à 0).
     // Diagnostic : κ u_τ h gardé (16777216).
     if (pg != 0.0 && (P.essai & 16777216u) == 0u) { nuw = KAPPA * yw * sqrt(max(ut2 * ut2 + pg * yw, 0.0)); }
+    if (src >= 0) { nuw = max(0.0, utau[arrayLength(&utau) / UTN_C * 5u + u32(src)]); }
     if ((P.essai & 1024u) != 0u) { nuw = min(nuw, P.essaiNu); }
     // Couche pariétale : contrainte u_τ² + P y (bornée à 0 comme dans la
     // loi), profil u(y) = u_s + ∫₀^y τ / (ν + ν_t) : le glissement ne dépasse
@@ -1350,6 +1364,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
     if ((P.essai & 16384u) != 0u && !edge) {
       usv = tv0;
       if ((P.essai & 32768u) != 0u) { nuw = 0.0; }
+    }
+    if (src >= 0) {
+      let o = arrayLength(&utau) / UTN_C * 12u + 3u * u32(src);
+      usv = vec3<f32>(utau[o], utau[o + 1u], utau[o + 2u]);
+      usv -= dot(usv, gw.xyz) * gw.xyz;
     }
     // Relaxation sur une dizaine de pas : une paroi qui suit à chaque pas la
     // vitesse de son propre nœud (glissement presque libre près de la paroi)
@@ -4648,6 +4667,80 @@ fn aretes_convexes(body: &Body3D) -> Option<crate::geom3d::FeatureSet> {
     Some(crate::geom3d::FeatureSet::new(edges))
 }
 
+/// Loi de paroi reprise en amont près des arêtes franchies
+/// (`SOUFFLERIE_ARETE_SOURCE`, désactivée par défaut : paroi adhérente).
+#[derive(Clone, Copy, PartialEq)]
+enum AreteSource {
+    Non,
+    /// « 1 » : toutes les arêtes franchies ; face du culot en relevé local.
+    Toutes,
+    /// « toit » : seulement les arêtes dont l'écoulement longe les deux faces
+    /// (toit et lunette) ; bords du culot adhérents, comme par défaut.
+    Toit,
+}
+
+fn arete_source() -> AreteSource {
+    match std::env::var("SOUFFLERIE_ARETE_SOURCE").as_deref() {
+        Ok("1") => AreteSource::Toutes,
+        Ok("toit") => AreteSource::Toit,
+        _ => AreteSource::Non,
+    }
+}
+
+/// Pour chaque maille `pres` (à moins de h d'une arête franchie), la première
+/// maille pariétale de la même face, en amont (+x projeté sur la face), qui
+/// suit la loi de paroi : la couche limite arrive à l'arête avec le frottement
+/// de l'amont, alors que le relevé local à h voit déjà la couche cisaillée.
+/// None : pas d'amont sur cette face (face étroite, aval d'une arête, culot).
+fn sources_arete(pos: &[[f64; 3]], geo: &[[f32; 4]], pres: &[bool]) -> Vec<Option<usize>> {
+    let key = |p: [f64; 3]| p.map(|v| v.round() as i64);
+    let map: std::collections::HashMap<[i64; 3], usize> = pos.iter().enumerate().map(|(k, &p)| (key(p), k)).collect();
+    pos.par_iter()
+        .enumerate()
+        .map(|(w, &p)| {
+            if !pres[w] {
+                return None;
+            }
+            let n = [0, 1, 2].map(|a| geo[w][a] as f64);
+            let mut t = [1.0 - n[0] * n[0], -n[0] * n[1], -n[0] * n[2]];
+            let l = t.iter().map(|v| v * v).sum::<f64>().sqrt();
+            if l < 0.4 {
+                return None;
+            }
+            t = t.map(|v| v / l);
+            let foot = |k: usize| [0, 1, 2].map(|a| pos[k][a] - geo[k][3].abs() as f64 * geo[k][a] as f64);
+            let f0 = foot(w);
+            let (c, r) = (key(p), (2.0 * WM_H_CELLS) as i64 + 1);
+            let mut best: Option<(f64, usize)> = None;
+            for i in -r..=r {
+                for j in -r..=r {
+                    for k in -r..=r {
+                        let Some(&q) = map.get(&[c[0] + i, c[1] + j, c[2] + k]) else { continue };
+                        let g = geo[q];
+                        if pres[q] || g[3] <= 0.0 || (0..3).map(|a| g[a] as f64 * n[a]).sum::<f64>() < 0.999 {
+                            continue;
+                        }
+                        let fq = foot(q);
+                        let d = [0, 1, 2].map(|a| f0[a] - fq[a]);
+                        let along: f64 = (0..3).map(|a| d[a] * t[a]).sum();
+                        let dn: f64 = (0..3).map(|a| d[a] * n[a]).sum();
+                        let perp = (d.iter().map(|v| v * v).sum::<f64>() - along * along).max(0.0).sqrt();
+                        if along <= 0.0 || dn.abs() > 0.1 || perp > 0.75 {
+                            continue;
+                        }
+                        // La plus proche en amont ; à égalité, la mieux alignée.
+                        let cost = along + perp;
+                        if best.is_none_or(|b| cost < b.0) {
+                            best = Some((cost, q));
+                        }
+                    }
+                }
+            }
+            best.map(|b| b.1)
+        })
+        .collect()
+}
+
 /// Grille boîte (veine ou grille fine qui entoure la maquette).
 fn dense_setup(body: &Body3D, nested: bool) -> CellSetup {
     let (nx, ny, nz) = (body.nx, body.ny, body.nz);
@@ -5943,7 +6036,9 @@ impl Gpu3D {
                 let b: Vec<f64> = v.split(',').filter_map(|t| t.trim().parse().ok()).collect();
                 (b.len() == 4).then(|| [b[0], b[1], b[2], b[3]])
             });
-            wall_pos
+            // Maille qui touche deux faces d'une arête vive.
+            let coin = |w: usize, p: [f64; 3]| edge_cos[w] < cos_arete && body.features.as_ref().is_none_or(|f| f.distance(p, 2.0) <= std::f64::consts::SQRT_2);
+            let mut geo: Vec<[f32; 4]> = wall_pos
                 .par_iter()
                 .enumerate()
                 .map(|(w, &p)| {
@@ -5955,14 +6050,39 @@ impl Gpu3D {
                     let sharp = sans_loi
                         || convexes.as_ref().is_some_and(|f| f.distance(p, WM_H + 1.0) <= WM_H)
                         || boite_sans_loi.is_some_and(|b| p[0] >= b[0] && p[0] <= b[1] && p[2] >= b[2] && p[2] <= b[3])
-                        || edge_cos[w] < cos_arete
-                            && body.features.as_ref().is_none_or(|f| f.distance(p, 2.0) <= std::f64::consts::SQRT_2);
+                        || coin(w, p);
                     let d = if sharp { -d } else { d };
                     // Surfels : réceptrice sans lien vers la paroi, hors loi de paroi.
                     let d = if surf.as_ref().is_some_and(|(_, law)| !law[w]) { 0.0 } else { d };
                     [nrm[0] as f32, nrm[1] as f32, nrm[2] as f32, d]
                 })
-                .collect()
+                .collect();
+            // Loi de paroi reprise en amont (`sources_arete`) près des arêtes
+            // franchies. Sans amont sur la même face (juste après l'arête, coin) :
+            // paroi adhérente ; face du culot, en recirculation : relevé local.
+            let mode = arete_source();
+            if let (true, Some(f)) = (mode != AreteSource::Non, convexes.as_ref()) {
+                let (longees, culot): (Vec<_>, Vec<_>) = f.edges.iter().copied().partition(|e| mode == AreteSource::Toutes || e.nx < 0.9);
+                let (longees, culot) = (crate::geom3d::FeatureSet::new(longees), crate::geom3d::FeatureSet::new(culot));
+                let pres = |f: &crate::geom3d::FeatureSet, p| f.distance(p, WM_H + 1.0) <= WM_H;
+                let pres: Vec<bool> = wall_pos.par_iter().enumerate().map(|(w, &p)| !coin(w, p) && pres(&longees, p) && !pres(&culot, p)).collect();
+                let src = sources_arete(&wall_pos, &geo, &pres);
+                let mut n = [0usize; 3];
+                for (w, s) in src.iter().enumerate().filter(|(w, _)| pres[*w]) {
+                    let local = s.is_none() && geo[w][0].abs() > 0.9;
+                    if s.is_some() || local {
+                        geo[w][3] = geo[w][3].abs();
+                    }
+                    n[if s.is_some() { 0 } else if local { 1 } else { 2 }] += 1;
+                }
+                if std::env::var("SOUFFLERIE_ARETE_LISTE").is_ok() {
+                    eprintln!("mailles à moins de h d'une arête franchie : {} reprises en amont, {} en relevé local (culot), {} adhérentes", n[0], n[1], n[2]);
+                }
+                geo.extend(src.iter().map(|s| s.map_or([0.0; 4], |s| [s as f32, 0.0, 0.0, 1.0])));
+            } else if mode != AreteSource::Non {
+                geo.resize(2 * wall_pos.len(), [0.0; 4]);
+            }
+            geo
         } else {
             Vec::new()
         };
